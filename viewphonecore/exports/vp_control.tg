@@ -1,0 +1,11 @@
+# Compatibility entry for vp_control.
+from vp_bytes import vp_put_u8, vp_put_u16be, vp_put_u32be, vp_put_i64be, vp_u16be_at, vp_i16be_at, vp_u32be_at, vp_i32be_at, vp_i64be_at, vp_utf8_append, vp_utf8_len, vp_is_ascii
+from viewphonecore.protocol.vp_control import VP_CTL_INJECT_KEYCODE, VP_CTL_INJECT_TEXT, VP_CTL_INJECT_TOUCH, VP_CTL_INJECT_SCROLL, VP_CTL_BACK_OR_SCREEN_ON, VP_CTL_EXPAND_NOTIFICATIONS, VP_CTL_EXPAND_SETTINGS, VP_CTL_COLLAPSE_PANELS
+from viewphonecore.protocol.vp_control import VP_CTL_GET_CLIPBOARD, VP_CTL_SET_CLIPBOARD, VP_CTL_SET_DISPLAY_POWER, VP_CTL_ROTATE_DEVICE, VP_CTL_UHID_CREATE, VP_CTL_UHID_INPUT, VP_CTL_UHID_DESTROY, VP_CTL_OPEN_HARD_KEYBOARD_SETTINGS
+from viewphonecore.protocol.vp_control import VP_CTL_START_APP, VP_CTL_RESET_VIDEO, VP_CTL_CAMERA_SET_TORCH, VP_CTL_CAMERA_ZOOM_IN, VP_CTL_CAMERA_ZOOM_OUT, VP_CTL_RESIZE_DISPLAY, VP_CTL_SCAN_FILE, VP_CTL_CHANGE_VIDEO_SETTINGS
+from viewphonecore.protocol.vp_control import VP_CTL_REQUEST_SYNC_FRAME, VP_CTL_SET_BITRATE, VP_ACTION_DOWN, VP_ACTION_UP, VP_ACTION_MOVE, VP_ACTION_CANCEL, VP_POINTER_GENERIC_FINGER, VP_CTL_MESSAGE_MAX
+from viewphonecore.protocol.vp_control import VP_CTL_INJECT_TEXT_MAX, VP_CTL_CLIPBOARD_TEXT_MAX, VP_CTL_TOUCH_LEN, VP_CTL_KEYCODE_LEN, VP_CTL_SCROLL_LEN, vp_ctl_keycode, vp_ctl_press, vp_ctl_text
+from viewphonecore.protocol.vp_control import vp_ctl_touch, vp_clamp01, vp_ctl_touch_norm, vp_i16_fixed_point, vp_ctl_scroll, vp_ctl_back_or_screen_on, vp_ctl_expand_notifications, vp_ctl_expand_settings
+from viewphonecore.protocol.vp_control import vp_ctl_collapse_panels, vp_ctl_panel, vp_ctl_get_clipboard, vp_ctl_set_clipboard, vp_ctl_clipboard_fits, vp_ctl_text_or_clipboard, vp_ctl_set_display_power, vp_ctl_reset_video
+from viewphonecore.protocol.vp_control import vp_ctl_change_video_settings, vp_ctl_request_sync_frame, vp_ctl_set_bitrate, vp_ctl_is_move, vp_ctl_has_move_pointer, vp_ctl_pointer_at, vp_ctl_is_release, vp_ctl_message_len
+from viewphonecore.protocol.vp_control import VpCtlMsg, vp_ctl_parse

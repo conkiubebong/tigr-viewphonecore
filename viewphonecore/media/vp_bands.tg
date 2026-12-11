@@ -1,0 +1,176 @@
+# tigr-viewphone-core / vp_bands.tg
+#
+# Letterbox detection (study section 3, "letterbox detection"): how much of
+# each edge of a decoded frame is black padding. Reference:
+# app/native/src/bands.rs.
+#
+# Why: some phones report a logical screen size that the encoder rounds, so
+# Android pads black rows above and below; folded phones in landscape pad a
+# black column on one side. The padding is cut away when the picture is
+# drawn, and touch coordinates are mapped back (vp_geom.tg).
+#
+# Rules:
+#   * a row is black when 24 samples spread across it are all black; rows are
+#     counted from the top and from the bottom, at most 5 % of the height;
+#   * real letterboxing is symmetric. When top and bottom differ by more than
+#     2 rows both are reduced to the smaller - except that a band of at most
+#     2 rows on one side only (encoder rounding) is kept. A thicker band on
+#     one side only is a dark navigation bar, not padding: nothing is cut;
+#   * columns the same way with 24 samples down the frame, at most 5 % of
+#     the width; a column band on one side only is kept (folded phones);
+#     when both sides have one and they differ by more than 2, both are
+#     reduced to the smaller;
+#   * samples since the last resolution change are merged per edge with
+#     `vp_bands_min`: the smallest padding seen wins.
+#
+# "Black": for RGBA every colour channel is at most 6; for a luma plane the
+# value is at most 22 (limited range, black = 16) or at most 6 (full range).
+
+VP_BANDS_SAMPLES: int = 24
+VP_BANDS_BLACK: int = 6
+
+class VpBands:
+    """Padding of each edge. `t`, `b`, `l`, `r` are fractions of the frame
+    (0..0.05); `px_t`, `px_b`, `px_l`, `px_r` are the same in pixels of the
+    measured frame. `ok` is False when the frame was empty or too short."""
+    ok: bool
+    t: float
+    b: float
+    l: float
+    r: float
+    px_t: int
+    px_b: int
+    px_l: int
+    px_r: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.t = 0.0
+        self.b = 0.0
+        self.l = 0.0
+        self.r = 0.0
+        self.px_t = 0
+        self.px_b = 0
+        self.px_l = 0
+        self.px_r = 0
+
+    def visible_w(self) -> float:
+        """Fraction of the width that is picture (never below 0.05)."""
+        v = 1.0 - self.l - self.r
+        if v < 0.05:
+            return 0.05
+        return v
+
+    def visible_h(self) -> float:
+        """Fraction of the height that is picture (never below 0.05)."""
+        v = 1.0 - self.t - self.b
+        if v < 0.05:
+            return 0.05
+        return v
+
+def vp_bands_not_black(d: list[int], luma: bool, stride: int, w: int, x: int, y: int, black: int) -> bool:
+    """Internal: True when the pixel (x, y) is not black."""
+    if luma:
+        return d[y * stride + x] > black
+    i = (y * w + x) * 4
+    return d[i] > black or d[i + 1] > black or d[i + 2] > black
+
+def vp_bands_black_row(d: list[int], luma: bool, stride: int, w: int, y: int, black: int) -> bool:
+    """Internal: all 24 samples of row `y` are black."""
+    k = 0
+    while k < VP_BANDS_SAMPLES:
+        x = (k * 2 + 1) * w // (VP_BANDS_SAMPLES * 2)
+        if vp_bands_not_black(d, luma, stride, w, x, y, black):
+            return False
+        k = k + 1
+    return True
+
+def vp_bands_black_col(d: list[int], luma: bool, stride: int, w: int, h: int, x: int, black: int) -> bool:
+    """Internal: all 24 samples of column `x` are black."""
+    k = 0
+    while k < VP_BANDS_SAMPLES:
+        y = (k * 2 + 1) * h // (VP_BANDS_SAMPLES * 2)
+        if vp_bands_not_black(d, luma, stride, w, x, y, black):
+            return False
+        k = k + 1
+    return True
+
+def vp_bands_measure(d: list[int], luma: bool, stride: int, w: int, h: int, black: int) -> VpBands:
+    """Internal: the detection itself; the caller checked the sizes."""
+    out = VpBands()
+    cap_y = h // 20
+    t = 0
+    while t < cap_y and vp_bands_black_row(d, luma, stride, w, t, black):
+        t = t + 1
+    b = 0
+    while b < cap_y and vp_bands_black_row(d, luma, stride, w, h - 1 - b, black):
+        b = b + 1
+    lo = min(t, b)
+    hi = max(t, b)
+    one_sided = lo == 0 and hi <= 2
+    if hi - lo > 2 and not one_sided:
+        t = lo
+        b = lo
+    cap_x = w // 20
+    l = 0
+    while l < cap_x and vp_bands_black_col(d, luma, stride, w, h, l, black):
+        l = l + 1
+    r = 0
+    while r < cap_x and vp_bands_black_col(d, luma, stride, w, h, w - 1 - r, black):
+        r = r + 1
+    if l > 0 and r > 0 and abs(l - r) > 2:
+        m = min(l, r)
+        l = m
+        r = m
+    out.ok = True
+    out.px_t = t
+    out.px_b = b
+    out.px_l = l
+    out.px_r = r
+    out.t = float(t) / float(h)
+    out.b = float(b) / float(h)
+    out.l = float(l) / float(w)
+    out.r = float(r) / float(w)
+    return out
+
+def vp_bands_detect_rgba(rgba: list[int], w: int, h: int) -> VpBands:
+    """Padding of an RGBA frame (4 bytes per pixel, rows top to bottom)."""
+    if w <= 0 or h <= 0 or len(rgba) < w * h * 4:
+        return VpBands()
+    return vp_bands_measure(rgba, False, w * 4, w, h, VP_BANDS_BLACK)
+
+def vp_bands_detect_luma(y: list[int], stride: int, w: int, h: int, full_range: bool) -> VpBands:
+    """Padding from the luma plane of a decoded frame (`stride` bytes per
+    row). `full_range` comes from the stream's colour description."""
+    if w <= 0 or h <= 0 or stride < w or len(y) < stride * (h - 1) + w:
+        return VpBands()
+    black = 16 + VP_BANDS_BLACK
+    if full_range:
+        black = VP_BANDS_BLACK
+    return vp_bands_measure(y, True, stride, w, h, black)
+
+def vp_bands_min(a: VpBands, b: VpBands) -> VpBands:
+    """Per edge, the smaller padding of two measurements."""
+    out = VpBands()
+    out.ok = a.ok and b.ok
+    out.t = a.t
+    out.px_t = a.px_t
+    if b.t < a.t:
+        out.t = b.t
+        out.px_t = b.px_t
+    out.b = a.b
+    out.px_b = a.px_b
+    if b.b < a.b:
+        out.b = b.b
+        out.px_b = b.px_b
+    out.l = a.l
+    out.px_l = a.px_l
+    if b.l < a.l:
+        out.l = b.l
+        out.px_l = b.px_l
+    out.r = a.r
+    out.px_r = a.px_r
+    if b.r < a.r:
+        out.r = b.r
+        out.px_r = b.px_r
+    return out

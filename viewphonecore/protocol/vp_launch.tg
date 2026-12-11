@@ -1,0 +1,360 @@
+# tigr-viewphone-core / vp_launch.tg
+#
+# Launch of the phone-side server (study section 2.2): the argument string,
+# the shell command, the socket name, the adb service names and the connect
+# retry rule. Text in, text out: nothing here talks to adb. Frame the service
+# strings with tigr-adb's `hostproto.host_request_frame`.
+#
+# Reference: app/core/src/local.rs:1802-1821 (connect retry), 1828-1975 (one
+# run), app/core/src/adb.rs:617-647, 742-745, 1126-1128.
+#
+#   args    = "<flags> video_codec_options=<options> max_size=<n>
+#              video_bit_rate=<n> max_fps=<n> log_level=info[ video_encoder=<name>]"
+#   command = "CLASSPATH=<quoted jar> DMV_ARGS=<quoted args> app_process /
+#              com.genymobile.scrcpy.Server <version> scid=<8 hex> pc=<8 hex>"
+#
+# The long argument string travels in an environment variable because some
+# vendor encoders read /proc/self/cmdline into a 256-byte buffer.
+#
+# The server version is a parameter: this package does not embed it.
+#
+# ---------------------------------------------------------------------------
+# About "obfuscation". In the original the words of this command are wrapped
+# in a compile-time string-hiding macro: they are stored scrambled inside the
+# PC executable and unscrambled at run time. What goes to the phone is the
+# plain text above; there is no key, salt or secret involved, and the wire
+# format does not depend on it. This module therefore builds the command from
+# plain text (`masked = False`), and offers the equivalent hiding as a separate
+# step: see the block "OPTIONAL: string hiding" at the end. Dropping that
+# block (and the `masked` parameter) changes nothing on the wire.
+# ---------------------------------------------------------------------------
+
+from vp_bytes import vp_hex8
+
+# Which server is being started.
+VP_LAUNCH_MAIN: int = 0
+VP_LAUNCH_MAIN_AUDIO: int = 1
+VP_LAUNCH_LARGE: int = 2
+
+# Ids of the fixed texts (see vp_launch_text).
+VP_LT_FLAGS_MAIN: int = 0
+VP_LT_FLAGS_AUDIO: int = 1
+VP_LT_FLAGS_LARGE: int = 2
+VP_LT_OPTIONS_HEAD: int = 3
+VP_LT_OPTIONS_TAIL: int = 4
+VP_LT_OPTIONS_KEY: int = 5
+VP_LT_CLASSPATH: int = 6
+VP_LT_ENV_ARGS: int = 7
+VP_LT_APP_PROCESS: int = 8
+VP_LT_SERVER_CLASS: int = 9
+VP_LT_COUNT: int = 10
+
+# Keyframe interval asked from the encoder, seconds.
+VP_IFRAME_LARGE: int = 2
+VP_IFRAME_NETWORK: int = 3
+VP_IFRAME_USB: int = 10
+
+# Connect retry (local.rs:1805-1821, 1957, 1972).
+VP_CONNECT_FIRST_WAIT_MS: int = 150
+VP_CONNECT_MAX_WAIT_MS: int = 1000
+VP_CONNECT_ATTEMPT_TIMEOUT_MS: int = 3000
+VP_CONNECT_DEADLINE_MS: int = 25000
+VP_DUMMY_BYTE_TIMEOUT_MS: int = 10000
+
+VP_PC_ID_DEFAULT: str = "00000000"
+
+def vp_launch_text(which: int) -> str:
+    """The fixed texts of the launch command, by id (VP_LT_*)."""
+    if which == VP_LT_FLAGS_MAIN:
+        return "tunnel_forward=true audio=false control=true cleanup=false send_device_meta=false send_dummy_byte=true clipboard_autosync=true video_heartbeat=true"
+    if which == VP_LT_FLAGS_AUDIO:
+        return "tunnel_forward=true audio=true audio_codec=raw audio_source=output control=true cleanup=false send_device_meta=false send_dummy_byte=true clipboard_autosync=true video_heartbeat=true"
+    if which == VP_LT_FLAGS_LARGE:
+        return "tunnel_forward=true audio=false control=true cleanup=false send_device_meta=false send_dummy_byte=true clipboard_autosync=false video_heartbeat=true"
+    if which == VP_LT_OPTIONS_HEAD:
+        return "profile:int=1,level:int=32768,i-frame-interval:int="
+    if which == VP_LT_OPTIONS_TAIL:
+        return ",repeat-previous-frame-after:long=1000000,color-standard:int=1,color-transfer:int=3,color-range:int=2,bitrate-mode:int=2"
+    if which == VP_LT_OPTIONS_KEY:
+        return "video_codec_options"
+    if which == VP_LT_CLASSPATH:
+        return "CLASSPATH"
+    if which == VP_LT_ENV_ARGS:
+        return "DMV_ARGS"
+    if which == VP_LT_APP_PROCESS:
+        return "app_process"
+    if which == VP_LT_SERVER_CLASS:
+        return "com.genymobile.scrcpy.Server"
+    return ""
+
+def vp_str_has(s: str, ch: str) -> bool:
+    """True when the one-character string `ch` occurs in `s`."""
+    i = 0
+    n = len(s)
+    while i < n:
+        if s[i] == ch:
+            return True
+        i = i + 1
+    return False
+
+def vp_is_space(ch: str) -> bool:
+    """True for the ASCII white-space characters."""
+    c = ord(ch)
+    return c == 32 or (c >= 9 and c <= 13)
+
+def vp_first_token(s: str) -> str:
+    """The first white-space separated word of `s` ("" when there is none)."""
+    n = len(s)
+    i = 0
+    while i < n and vp_is_space(s[i]):
+        i = i + 1
+    out = ""
+    while i < n and not vp_is_space(s[i]):
+        out = out + s[i]
+        i = i + 1
+    return out
+
+def vp_sh_quote(s: str) -> str:
+    """Quote `s` for the phone's shell: wrap in single quotes; a single quote
+    inside becomes '\\'' (adb.rs:1126-1128)."""
+    out = "'"
+    i = 0
+    n = len(s)
+    while i < n:
+        if s[i] == "'":
+            out = out + "'\\''"
+        else:
+            out = out + s[i]
+        i = i + 1
+    return out + "'"
+
+def vp_iframe_interval(kind: int, serial: str) -> int:
+    """Keyframe interval in seconds: 2 for the large view's own encoder, 3 for
+    a phone reached over the network (its serial contains ':'), 10 for a USB
+    phone's main stream (local.rs:1889-1899)."""
+    if kind == VP_LAUNCH_LARGE:
+        return VP_IFRAME_LARGE
+    if vp_str_has(serial, ":"):
+        return VP_IFRAME_NETWORK
+    return VP_IFRAME_USB
+
+def vp_launch_piece(which: int, masked: bool) -> str:
+    """One fixed text: plain, or recovered from its hidden form (optional
+    block at the end of this file). Both give the same string."""
+    if masked:
+        return vp_launch_text_masked(which)
+    return vp_launch_text(which)
+
+def vp_codec_options(iframe_s: int, masked: bool) -> str:
+    """The `video_codec_options` value: baseline profile (1), level 5.1
+    (32768 is the platform's constant for it; the level the stream itself
+    declares is whatever the phone's encoder writes into its SPS and is
+    usually lower), keyframe interval, repeat-previous-frame
+    after 1 s, BT.709 limited range (standard 1, transfer 3, range 2) and
+    constant bit rate (mode 2)."""
+    return vp_launch_piece(VP_LT_OPTIONS_HEAD, masked) + str(iframe_s) + vp_launch_piece(VP_LT_OPTIONS_TAIL, masked)
+
+def vp_launch_flags(kind: int, masked: bool) -> str:
+    """The fixed flags for a main, main-with-audio or large-view server. The
+    large view's server differs from the main one only in
+    `clipboard_autosync=false` (the phone's clipboard must reach the PC once,
+    not twice)."""
+    if kind == VP_LAUNCH_LARGE:
+        return vp_launch_piece(VP_LT_FLAGS_LARGE, masked)
+    if kind == VP_LAUNCH_MAIN_AUDIO:
+        return vp_launch_piece(VP_LT_FLAGS_AUDIO, masked)
+    return vp_launch_piece(VP_LT_FLAGS_MAIN, masked)
+
+def vp_launch_args(kind: int, serial: str, max_size: int, bit_rate: int, max_fps: int, encoder: str, masked: bool) -> str:
+    """The argument string for one server. `encoder` is "" for the phone's
+    default encoder; otherwise only its first word is used."""
+    iframe = vp_iframe_interval(kind, serial)
+    opts = vp_codec_options(iframe, masked)
+    out = vp_launch_flags(kind, masked) + " " + vp_launch_piece(VP_LT_OPTIONS_KEY, masked) + "=" + opts
+    out = out + " max_size=" + str(max_size) + " video_bit_rate=" + str(bit_rate) + " max_fps=" + str(max_fps) + " log_level=info"
+    enc = vp_first_token(encoder)
+    if len(encoder) > 0:
+        out = out + " video_encoder=" + enc
+    return out
+
+def vp_scid_from_random(r: int) -> int:
+    """A session id from 32 random bits: the low 31 bits (local.rs:1776)."""
+    return r & 0x7fffffff
+
+def vp_launch_command(classpath: str, args: str, version: str, scid: int, pc_id: str, masked: bool) -> str:
+    """The shell command that starts the server on the phone."""
+    out = vp_launch_piece(VP_LT_CLASSPATH, masked) + "=" + vp_sh_quote(classpath)
+    out = out + " " + vp_launch_piece(VP_LT_ENV_ARGS, masked) + "=" + vp_sh_quote(args)
+    out = out + " " + vp_launch_piece(VP_LT_APP_PROCESS, masked) + " / " + vp_launch_piece(VP_LT_SERVER_CLASS, masked)
+    out = out + " " + version + " scid=" + vp_hex8(scid) + " pc=" + pc_id
+    return out
+
+def vp_socket_name(scid: int) -> str:
+    """Name of the phone's abstract socket for session `scid`."""
+    return "scrcpy_" + vp_hex8(scid)
+
+def vp_is_hex_digit(ch: str) -> bool:
+    """True for 0-9, a-f, A-F."""
+    c = ord(ch)
+    return (c >= 48 and c <= 57) or (c >= 97 and c <= 102) or (c >= 65 and c <= 70)
+
+def vp_pc_id_valid(s: str) -> bool:
+    """A PC id is exactly 8 hex digits (local.rs:1789)."""
+    if len(s) != 8:
+        return False
+    i = 0
+    while i < 8:
+        if not vp_is_hex_digit(s[i]):
+            return False
+        i = i + 1
+    return True
+
+def vp_pc_id_new(r: int) -> str:
+    """A fresh PC id from 32 random bits (stored by the caller and reused, so
+    that a restart of the PC program finds its own leftover servers)."""
+    return vp_hex8(vp_scid_from_random(r))
+
+def vp_stale_pattern(prev_scid: int, kind: int, skip_broad_cleanup: bool, pc_id: str) -> str:
+    """What to kill on the phone before a run (local.rs:1838-1850), as a
+    `pkill -f` pattern, or "" for nothing:
+      * this stream ran before (`prev_scid` != 0): only its own old server;
+      * first run of a main stream: every server this PC left behind;
+      * first run of a large-view server, or cleanup already done: nothing.
+    Servers of other PCs watching the same phone are never matched."""
+    if prev_scid != 0:
+        return "scid=" + vp_hex8(prev_scid)
+    if kind != VP_LAUNCH_LARGE and not skip_broad_cleanup:
+        return "pc=" + pc_id
+    return ""
+
+def vp_pkill_command(pattern: str) -> str:
+    """The shell command that kills leftovers matching `pattern`."""
+    return "pkill -f " + vp_sh_quote(pattern)
+
+def vp_transport_service(serial: str) -> str:
+    """adb host service that selects a phone by serial."""
+    return "host:transport:" + serial
+
+def vp_transport_id_service(transport_id: int) -> str:
+    """adb host service that selects a phone by transport id (preferred when
+    known: unambiguous when two phones report the same serial)."""
+    return "host:transport-id:" + str(transport_id)
+
+def vp_localabstract_service(name: str) -> str:
+    """adb service that opens an abstract socket on the selected phone."""
+    return "localabstract:" + name
+
+def vp_socket_count(kind: int) -> int:
+    """Sockets to open, in order: video, [audio], control. Audio only for the
+    main stream with audio (local.rs:1973-1975)."""
+    if kind == VP_LAUNCH_MAIN_AUDIO:
+        return 3
+    return 2
+
+class VpConnectRetry:
+    """Retry rule for opening the phone's socket while the server starts.
+
+    Each attempt gets 3 s. After a failed attempt at time `now_ms`:
+    `on_failure(now_ms)` returns the pause before the next attempt (150 ms,
+    then doubling up to 1000 ms), or -1 when the 25 s deadline has passed and
+    the start is to be reported as "did not start listening". One deadline
+    covers all the sockets of a run."""
+    deadline_ms: int
+    wait_ms: int
+    attempts: int
+
+    def __init__(self, deadline_ms: int) -> None:
+        self.deadline_ms = deadline_ms
+        self.wait_ms = 150
+        self.attempts = 0
+
+    def next_socket(self) -> None:
+        """A socket connected; the next one starts again at 150 ms, with the
+        same deadline."""
+        self.wait_ms = VP_CONNECT_FIRST_WAIT_MS
+
+    def on_failure(self, now_ms: int) -> int:
+        """Pause in ms before retrying, or -1 to give up."""
+        self.attempts = self.attempts + 1
+        if now_ms >= self.deadline_ms:
+            return -1
+        w = self.wait_ms
+        nxt = w * 2
+        if nxt > VP_CONNECT_MAX_WAIT_MS:
+            nxt = VP_CONNECT_MAX_WAIT_MS
+        self.wait_ms = nxt
+        return w
+
+def vp_connect_deadline(start_ms: int) -> int:
+    """Deadline for all sockets of a run started at `start_ms`."""
+    return start_ms + VP_CONNECT_DEADLINE_MS
+
+# =============================================================================
+# OPTIONAL: string hiding  (droppable; open owner decision)
+#
+# Equivalent of the original's compile-time string hiding: the fixed texts are
+# stored as number lists and turned back into text when the command is built.
+# The scrambling below is this package's own trivial position mask. It is NOT
+# a secret and NOT cryptography: it only keeps the words out of a plain
+# strings dump of a native executable. To drop the feature, delete everything
+# below this line, make `vp_launch_piece` return `vp_launch_text(which)` and
+# remove the `masked` parameters. test_launch.tg checks that both paths give
+# identical text.
+#
+# The tables were produced by `vp_obf_mask(vp_launch_text(i))`; the test
+# re-derives them, so a changed text with a stale table fails the test.
+# =============================================================================
+
+def vp_obf_key(i: int) -> int:
+    """Mask value for position `i` (0..127)."""
+    return (90 + 13 * i) & 0x7f
+
+def vp_obf_mask(text: str) -> list[int]:
+    """Hidden form of an ASCII text."""
+    out: list[int] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        out.append(ord(text[i]) ^ vp_obf_key(i))
+        i = i + 1
+    return out
+
+def vp_obf_unmask(codes: list[int]) -> str:
+    """Text from its hidden form."""
+    out = ""
+    i = 0
+    n = len(codes)
+    while i < n:
+        out = out + chr(codes[i] ^ vp_obf_key(i))
+        i = i + 1
+    return out
+
+def vp_launch_masked_codes(which: int) -> list[int]:
+    """Hidden forms of the fixed texts, by id."""
+    if which == 0:
+        return [46, 18, 26, 111, 107, 119, 119, 83, 45, 61, 43, 8, 4, 103, 45, 105, 88, 66, 33, 113, 63, 30, 28, 108, 125, 34, 74, 88, 42, 32, 5, 77, 25, 104, 122, 85, 92, 84, 36, 104, 22, 29, 9, 108, 54, 64, 92, 88, 43, 57, 17, 1, 67, 109, 121, 73, 65, 90, 108, 42, 3, 29, 100, 82, 126, 66, 66, 40, 45, 62, 55, 24, 103, 123, 125, 20, 80, 34, 60, 46, 15, 87, 119, 116, 112, 79, 103, 33, 39, 50, 1, 0, 89, 113, 89, 89, 95, 122, 32, 19, 27, 30, 40, 118, 78, 70, 76, 43, 57, 2, 2, 25, 85, 118, 81, 69, 81, 56, 33, 11, 17, 66, 120, 107, 83, 86, 96, 59, 51, 3, 17, 110, 81, 115, 77, 84, 48, 59, 62, 12, 23, 119, 45, 105, 88, 66, 33]
+    if which == 1:
+        return [46, 18, 26, 111, 107, 119, 119, 83, 45, 61, 43, 8, 4, 103, 45, 105, 88, 66, 33, 113, 63, 30, 28, 108, 125, 34, 88, 75, 51, 54, 64, 12, 15, 99, 125, 78, 113, 88, 39, 49, 7, 12, 65, 123, 119, 84, 16, 92, 63, 51, 13, 30, 33, 120, 119, 80, 64, 92, 41, 100, 9, 6, 116, 125, 111, 83, 20, 34, 33, 53, 28, 7, 109, 99, 33, 93, 68, 54, 53, 125, 9, 27, 97, 112, 112, 94, 72, 120, 52, 62, 0, 10, 99, 51, 83, 72, 84, 35, 11, 5, 11, 13, 97, 118, 71, 112, 81, 44, 34, 2, 77, 27, 107, 123, 87, 84, 30, 56, 61, 11, 22, 32, 104, 108, 75, 94, 57, 18, 56, 30, 0, 100, 51, 111, 90, 64, 39, 111, 63, 5, 31, 115, 114, 114, 75, 69, 32, 14, 63, 30, 12, 106, 97, 102, 66, 90, 123, 39, 18, 24, 31, 39, 98, 72, 74, 94, 39, 10, 10, 10, 29, 123, 98, 65, 85, 92, 62, 106, 16, 3, 11, 110]
+    if which == 2:
+        return [46, 18, 26, 111, 107, 119, 119, 83, 45, 61, 43, 8, 4, 103, 45, 105, 88, 66, 33, 113, 63, 30, 28, 108, 125, 34, 74, 88, 42, 32, 5, 77, 25, 104, 122, 85, 92, 84, 36, 104, 22, 29, 9, 108, 54, 64, 92, 88, 43, 57, 17, 1, 67, 109, 121, 73, 65, 90, 108, 42, 3, 29, 100, 82, 126, 66, 66, 40, 45, 62, 55, 24, 103, 123, 125, 20, 80, 34, 60, 46, 15, 87, 119, 116, 112, 79, 103, 33, 39, 50, 1, 0, 89, 113, 89, 89, 95, 122, 32, 19, 27, 30, 40, 118, 78, 70, 76, 43, 57, 2, 2, 25, 85, 118, 81, 69, 81, 56, 33, 11, 17, 66, 106, 120, 74, 64, 37, 109, 44, 14, 16, 100, 97, 68, 64, 80, 35, 61, 40, 11, 19, 98, 100, 32, 94, 69, 49, 52]
+    if which == 3:
+        return [42, 21, 27, 103, 103, 119, 77, 15, 43, 33, 40, 84, 71, 47, 124, 120, 92, 82, 40, 107, 55, 5, 12, 56, 33, 45, 27, 15, 126, 127, 9, 64, 28, 117, 117, 76, 75, 22, 33, 59, 22, 10, 14, 127, 119, 79, 10, 84, 36, 35, 89]
+    if which == 4:
+        return [118, 21, 17, 113, 107, 122, 92, 24, 50, 61, 57, 31, 31, 108, 101, 110, 7, 81, 54, 48, 51, 14, 85, 100, 116, 107, 73, 75, 124, 63, 15, 3, 29, 58, 37, 17, 30, 11, 120, 101, 82, 67, 31, 102, 122, 76, 66, 16, 57, 35, 5, 31, 26, 106, 106, 65, 8, 86, 34, 45, 91, 66, 44, 110, 117, 75, 91, 51, 99, 47, 26, 20, 108, 124, 122, 76, 68, 121, 57, 51, 30, 74, 55, 61, 125, 68, 84, 42, 32, 114, 30, 24, 104, 116, 69, 23, 83, 41, 32, 92, 92, 87, 106, 124, 86, 93, 93, 61, 51, 78, 29, 18, 110, 114, 30, 88, 80, 63, 101, 87]
+    if which == 5:
+        return [44, 14, 16, 100, 97, 68, 75, 90, 38, 42, 63, 54, 25, 115, 100, 116, 69, 89, 55]
+    if which == 6:
+        return [25, 43, 53, 82, 93, 75, 105, 97, 10]
+    if which == 7:
+        return [30, 42, 34, 94, 79, 73, 111, 102]
+    if which == 8:
+        return [59, 23, 4, 94, 126, 105, 71, 86, 39, 60, 47]
+    if which == 9:
+        return [57, 8, 25, 47, 105, 126, 70, 76, 47, 32, 62, 0, 26, 102, 62, 110, 73, 69, 39, 33, 39, 69, 43, 96, 96, 105, 73, 75]
+    e: list[int] = []
+    return e
+
+def vp_launch_text_masked(which: int) -> str:
+    """The fixed text `which`, recovered from its hidden form."""
+    codes = vp_launch_masked_codes(which)
+    return vp_obf_unmask(codes)

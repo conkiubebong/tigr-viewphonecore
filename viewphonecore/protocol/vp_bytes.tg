@@ -1,0 +1,203 @@
+# tigr-viewphone-core / vp_bytes.tg
+#
+# Byte-buffer helpers for the phone-view wire protocols (ONO-0399).
+#
+# Representation: a byte buffer is a `list[int]` whose elements are 0..255
+# (the same convention as tigr-bytesutil's hexcodec.tg; tests convert to and
+# from lowercase hex text with `hex_to_bytes` / `bytes_to_hex` from there).
+# Nothing here slices a list: every reader takes an explicit index and every
+# writer appends, so the code stays inside the subset the native backend
+# builds (ints, lists, strings).
+#
+# Every protocol in this package is big-endian. The readers and writers say
+# so in their names; there is no host-order helper on purpose.
+
+VP_POW32: int = 4294967296
+
+def vp_put_u8(out: list[int], v: int) -> None:
+    """Append the low 8 bits of `v`."""
+    out.append(v & 0xff)
+
+def vp_put_u16be(out: list[int], v: int) -> None:
+    """Append the low 16 bits of `v`, big-endian (also correct for a negative
+    i16: the two's-complement bits are taken)."""
+    out.append((v >> 8) & 0xff)
+    out.append(v & 0xff)
+
+def vp_put_u32be(out: list[int], v: int) -> None:
+    """Append the low 32 bits of `v`, big-endian (also correct for a negative
+    i32)."""
+    out.append((v >> 24) & 0xff)
+    out.append((v >> 16) & 0xff)
+    out.append((v >> 8) & 0xff)
+    out.append(v & 0xff)
+
+def vp_put_i64be(out: list[int], v: int) -> None:
+    """Append all 64 bits of the signed integer `v`, big-endian two's
+    complement (Tigr `>>` on an int is an arithmetic shift, so the sign
+    extends)."""
+    out.append((v >> 56) & 0xff)
+    out.append((v >> 48) & 0xff)
+    out.append((v >> 40) & 0xff)
+    out.append((v >> 32) & 0xff)
+    out.append((v >> 24) & 0xff)
+    out.append((v >> 16) & 0xff)
+    out.append((v >> 8) & 0xff)
+    out.append(v & 0xff)
+
+def vp_u16be_at(d: list[int], i: int) -> int:
+    """Unsigned big-endian 16-bit value at d[i..i+2]."""
+    return (d[i] << 8) | d[i + 1]
+
+def vp_i16be_at(d: list[int], i: int) -> int:
+    """Signed big-endian 16-bit value at d[i..i+2]."""
+    v = (d[i] << 8) | d[i + 1]
+    if v >= 0x8000:
+        return v - 0x10000
+    return v
+
+def vp_u32be_at(d: list[int], i: int) -> int:
+    """Unsigned big-endian 32-bit value at d[i..i+4]."""
+    return (d[i] << 24) | (d[i + 1] << 16) | (d[i + 2] << 8) | d[i + 3]
+
+def vp_i32be_at(d: list[int], i: int) -> int:
+    """Signed big-endian 32-bit value at d[i..i+4]."""
+    v = vp_u32be_at(d, i)
+    if v >= 0x80000000:
+        return v - VP_POW32
+    return v
+
+def vp_i64be_at(d: list[int], i: int) -> int:
+    """Signed big-endian 64-bit value at d[i..i+8]."""
+    hi = vp_u32be_at(d, i)
+    lo = vp_u32be_at(d, i + 4)
+    if hi >= 0x80000000:
+        hi = hi - VP_POW32
+    return hi * VP_POW32 + lo
+
+def vp_append_range(out: list[int], src: list[int], start: int, end: int) -> None:
+    """Append src[start..end) to `out`."""
+    i = start
+    while i < end:
+        out.append(src[i])
+        i = i + 1
+
+def vp_ranges_equal(a: list[int], a_start: int, b: list[int], b_start: int, n: int) -> bool:
+    """True when a[a_start..a_start+n) and b[b_start..b_start+n) hold the same
+    bytes. Both ranges must exist."""
+    i = 0
+    while i < n:
+        if a[a_start + i] != b[b_start + i]:
+            return False
+        i = i + 1
+    return True
+
+def vp_lists_equal(a: list[int], b: list[int]) -> bool:
+    """True when the two buffers have the same length and content."""
+    n = len(a)
+    if n != len(b):
+        return False
+    return vp_ranges_equal(a, 0, b, 0, n)
+
+def vp_is_ascii(s: str) -> bool:
+    """True when every character of `s` is below U+0080."""
+    i = 0
+    n = len(s)
+    while i < n:
+        if ord(s[i]) >= 0x80:
+            return False
+        i = i + 1
+    return True
+
+def vp_utf8_len(s: str) -> int:
+    """Number of bytes `s` occupies in UTF-8."""
+    t = 0
+    i = 0
+    n = len(s)
+    while i < n:
+        cp = ord(s[i])
+        if cp < 0x80:
+            t = t + 1
+        elif cp < 0x800:
+            t = t + 2
+        elif cp < 0x10000:
+            t = t + 3
+        else:
+            t = t + 4
+        i = i + 1
+    return t
+
+def vp_utf8_append(out: list[int], s: str) -> None:
+    """Append the UTF-8 encoding of `s`."""
+    i = 0
+    n = len(s)
+    while i < n:
+        cp = ord(s[i])
+        if cp < 0x80:
+            out.append(cp)
+        elif cp < 0x800:
+            out.append(0xC0 | (cp >> 6))
+            out.append(0x80 | (cp & 0x3f))
+        elif cp < 0x10000:
+            out.append(0xE0 | (cp >> 12))
+            out.append(0x80 | ((cp >> 6) & 0x3f))
+            out.append(0x80 | (cp & 0x3f))
+        else:
+            out.append(0xF0 | (cp >> 18))
+            out.append(0x80 | ((cp >> 12) & 0x3f))
+            out.append(0x80 | ((cp >> 6) & 0x3f))
+            out.append(0x80 | (cp & 0x3f))
+        i = i + 1
+
+def vp_is_cont(d: list[int], i: int, end: int) -> bool:
+    """True when d[i] exists below `end` and is a UTF-8 continuation byte."""
+    if i >= end:
+        return False
+    return (d[i] & 0xC0) == 0x80
+
+def vp_utf8_decode_lossy(d: list[int], start: int, end: int) -> str:
+    """Decode d[start..end) as UTF-8. A byte that does not start a complete,
+    well-formed sequence becomes U+FFFD and decoding resumes at the next
+    byte (the same intent as a lossy decode; the number of replacement
+    characters for one malformed run can differ from other decoders)."""
+    out = ""
+    i = start
+    while i < end:
+        b0 = d[i]
+        if b0 < 0x80:
+            out = out + chr(b0)
+            i = i + 1
+        elif (b0 & 0xE0) == 0xC0 and b0 >= 0xC2 and vp_is_cont(d, i + 1, end):
+            out = out + chr(((b0 & 0x1f) << 6) | (d[i + 1] & 0x3f))
+            i = i + 2
+        elif (b0 & 0xF0) == 0xE0 and vp_is_cont(d, i + 1, end) and vp_is_cont(d, i + 2, end):
+            cp = ((b0 & 0x0f) << 12) | ((d[i + 1] & 0x3f) << 6) | (d[i + 2] & 0x3f)
+            if cp < 0x800 or (cp >= 0xD800 and cp <= 0xDFFF):
+                out = out + chr(0xFFFD)
+                i = i + 1
+            else:
+                out = out + chr(cp)
+                i = i + 3
+        elif (b0 & 0xF8) == 0xF0 and vp_is_cont(d, i + 1, end) and vp_is_cont(d, i + 2, end) and vp_is_cont(d, i + 3, end):
+            cp = ((b0 & 0x07) << 18) | ((d[i + 1] & 0x3f) << 12) | ((d[i + 2] & 0x3f) << 6) | (d[i + 3] & 0x3f)
+            if cp < 0x10000 or cp > 0x10FFFF:
+                out = out + chr(0xFFFD)
+                i = i + 1
+            else:
+                out = out + chr(cp)
+                i = i + 4
+        else:
+            out = out + chr(0xFFFD)
+            i = i + 1
+    return out
+
+def vp_hex8(v: int) -> str:
+    """The low 32 bits of `v` as exactly 8 lowercase hex digits (the form the
+    launch command and the socket name use for the session id)."""
+    digits = "0123456789abcdef"
+    out = ""
+    shift = 28
+    while shift >= 0:
+        out = out + digits[(v >> shift) & 0xf]
+        shift = shift - 4
+    return out

@@ -1,0 +1,9 @@
+# Compatibility entry for vp_launch.
+from vp_bytes import vp_hex8
+from viewphonecore.protocol.vp_launch import VP_LAUNCH_MAIN, VP_LAUNCH_MAIN_AUDIO, VP_LAUNCH_LARGE, VP_LT_FLAGS_MAIN, VP_LT_FLAGS_AUDIO, VP_LT_FLAGS_LARGE, VP_LT_OPTIONS_HEAD, VP_LT_OPTIONS_TAIL
+from viewphonecore.protocol.vp_launch import VP_LT_OPTIONS_KEY, VP_LT_CLASSPATH, VP_LT_ENV_ARGS, VP_LT_APP_PROCESS, VP_LT_SERVER_CLASS, VP_LT_COUNT, VP_IFRAME_LARGE, VP_IFRAME_NETWORK
+from viewphonecore.protocol.vp_launch import VP_IFRAME_USB, VP_CONNECT_FIRST_WAIT_MS, VP_CONNECT_MAX_WAIT_MS, VP_CONNECT_ATTEMPT_TIMEOUT_MS, VP_CONNECT_DEADLINE_MS, VP_DUMMY_BYTE_TIMEOUT_MS, VP_PC_ID_DEFAULT, vp_launch_text
+from viewphonecore.protocol.vp_launch import vp_str_has, vp_is_space, vp_first_token, vp_sh_quote, vp_iframe_interval, vp_launch_piece, vp_codec_options, vp_launch_flags
+from viewphonecore.protocol.vp_launch import vp_launch_args, vp_scid_from_random, vp_launch_command, vp_socket_name, vp_is_hex_digit, vp_pc_id_valid, vp_pc_id_new, vp_stale_pattern
+from viewphonecore.protocol.vp_launch import vp_pkill_command, vp_transport_service, vp_transport_id_service, vp_localabstract_service, vp_socket_count, VpConnectRetry, vp_connect_deadline, vp_obf_key
+from viewphonecore.protocol.vp_launch import vp_obf_mask, vp_obf_unmask, vp_launch_masked_codes, vp_launch_text_masked

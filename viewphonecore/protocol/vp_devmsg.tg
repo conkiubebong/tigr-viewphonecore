@@ -1,0 +1,200 @@
+# tigr-viewphone-core / vp_devmsg.tg
+#
+# Control socket, phone -> PC (study section 2.6), all big-endian. The first
+# byte is the message type:
+#
+#   0    clipboard       u32 length | UTF-8
+#   1    clipboard ack   i64 sequence
+#   2    UHID output     u16 id | u16 length | data
+#   100  control lock    u8 busy (1 = another PC holds control)   [fork]
+#
+# References: reader app/core/src/local.rs:2280-2318, writer
+# DeviceMessageWriter.java:22-50. An unknown type is an error (the stream
+# cannot be resynchronized). A clipboard longer than 8 MiB is an error.
+#
+# This is an incremental parser: feed it any chunking of the byte stream.
+
+from vp_bytes import vp_put_u8, vp_put_u16be, vp_put_u32be, vp_put_i64be, vp_u16be_at, vp_u32be_at, vp_i64be_at, vp_append_range, vp_utf8_append, vp_utf8_len, vp_utf8_decode_lossy
+
+VP_DEV_CLIPBOARD: int = 0
+VP_DEV_ACK_CLIPBOARD: int = 1
+VP_DEV_UHID_OUTPUT: int = 2
+VP_DEV_CONTROL_LOCK: int = 100
+
+VP_DEV_CLIPBOARD_MAX: int = 8388608
+# How long the "another PC holds control" overlay stays after the last busy
+# report (devices.rs:285-287).
+VP_CONTROL_LOCK_TTL_MS: int = 3000
+
+VP_DST_TYPE: int = 0
+VP_DST_CLIP_LEN: int = 1
+VP_DST_CLIP_DATA: int = 2
+VP_DST_ACK: int = 3
+VP_DST_UHID_HEAD: int = 4
+VP_DST_UHID_DATA: int = 5
+VP_DST_LOCK: int = 6
+VP_DST_FAILED: int = 7
+
+class VpDeviceMsgParser:
+    """Incremental parser of the phone's messages.
+
+    Message `i` has `msg_type[i]` and:
+      clipboard     bytes at msg_bytes[msg_off[i] .. +msg_len[i]) (UTF-8);
+                    `text(i)` decodes them
+      clipboard ack msg_value[i] = sequence (signed 64-bit)
+      UHID output   msg_value[i] = id, data bytes as for the clipboard
+      control lock  msg_value[i] = busy byte (1 = locked out)"""
+    state: int
+    acc: list[int]
+    need: int
+    uhid_id: int
+    error: str
+    msg_type: list[int]
+    msg_value: list[int]
+    msg_off: list[int]
+    msg_len: list[int]
+    msg_bytes: list[int]
+
+    def __init__(self) -> None:
+        self.state = 0
+        self.acc = []
+        self.need = 1
+        self.uhid_id = 0
+        self.error = ""
+        self.msg_type = []
+        self.msg_value = []
+        self.msg_off = []
+        self.msg_len = []
+        self.msg_bytes = []
+
+    def count(self) -> int:
+        """Number of messages waiting."""
+        return len(self.msg_type)
+
+    def failed(self) -> bool:
+        """True after an unknown type or an oversized clipboard."""
+        return self.state == VP_DST_FAILED
+
+    def clear_messages(self) -> None:
+        """Forget the messages read so far."""
+        e0: list[int] = []
+        self.msg_type = e0
+        e1: list[int] = []
+        self.msg_value = e1
+        e2: list[int] = []
+        self.msg_off = e2
+        e3: list[int] = []
+        self.msg_len = e3
+        e4: list[int] = []
+        self.msg_bytes = e4
+
+    def text(self, i: int) -> str:
+        """The bytes of message `i` decoded as UTF-8 (lossy)."""
+        return vp_utf8_decode_lossy(self.msg_bytes, self.msg_off[i], self.msg_off[i] + self.msg_len[i])
+
+    def expect(self, state: int, need: int) -> None:
+        """Internal: start reading `need` bytes in `state`."""
+        e: list[int] = []
+        self.acc = e
+        self.need = need
+        self.state = state
+
+    def emit(self, t: int, value: int, with_bytes: bool) -> None:
+        """Internal: append one message; `with_bytes` copies the accumulator."""
+        self.msg_type.append(t)
+        self.msg_value.append(value)
+        self.msg_off.append(len(self.msg_bytes))
+        if with_bytes:
+            self.msg_len.append(len(self.acc))
+            vp_append_range(self.msg_bytes, self.acc, 0, len(self.acc))
+        else:
+            self.msg_len.append(0)
+        self.expect(VP_DST_TYPE, 1)
+
+    def step(self) -> None:
+        """Internal: the bytes wanted in the current state are complete."""
+        if self.state == VP_DST_TYPE:
+            t = self.acc[0]
+            if t == VP_DEV_CLIPBOARD:
+                self.expect(VP_DST_CLIP_LEN, 4)
+            elif t == VP_DEV_ACK_CLIPBOARD:
+                self.expect(VP_DST_ACK, 8)
+            elif t == VP_DEV_UHID_OUTPUT:
+                self.expect(VP_DST_UHID_HEAD, 4)
+            elif t == VP_DEV_CONTROL_LOCK:
+                self.expect(VP_DST_LOCK, 1)
+            else:
+                self.state = VP_DST_FAILED
+                self.error = "unknown device message type " + str(t)
+        elif self.state == VP_DST_CLIP_LEN:
+            n = vp_u32be_at(self.acc, 0)
+            if n > VP_DEV_CLIPBOARD_MAX:
+                self.state = VP_DST_FAILED
+                self.error = "clipboard too large"
+            elif n == 0:
+                self.expect(VP_DST_CLIP_DATA, 0)
+                self.emit(VP_DEV_CLIPBOARD, 0, True)
+            else:
+                self.expect(VP_DST_CLIP_DATA, n)
+        elif self.state == VP_DST_CLIP_DATA:
+            self.emit(VP_DEV_CLIPBOARD, 0, True)
+        elif self.state == VP_DST_ACK:
+            self.emit(VP_DEV_ACK_CLIPBOARD, vp_i64be_at(self.acc, 0), False)
+        elif self.state == VP_DST_UHID_HEAD:
+            self.uhid_id = vp_u16be_at(self.acc, 0)
+            n2 = vp_u16be_at(self.acc, 2)
+            self.expect(VP_DST_UHID_DATA, n2)
+            if n2 == 0:
+                self.emit(VP_DEV_UHID_OUTPUT, self.uhid_id, True)
+        elif self.state == VP_DST_UHID_DATA:
+            self.emit(VP_DEV_UHID_OUTPUT, self.uhid_id, True)
+        elif self.state == VP_DST_LOCK:
+            self.emit(VP_DEV_CONTROL_LOCK, self.acc[0], False)
+
+    def feed(self, chunk: list[int], start: int, end: int) -> int:
+        """Consume chunk[start..end). Returns the number of messages added."""
+        before = len(self.msg_type)
+        i = start
+        while i < end:
+            if self.state == VP_DST_FAILED:
+                break
+            self.acc.append(chunk[i])
+            i = i + 1
+            if len(self.acc) == self.need:
+                self.step()
+        return len(self.msg_type) - before
+
+# --- writers (the phone's side) -------------------------------------------------
+
+def vp_dev_put_clipboard(out: list[int], text: str) -> None:
+    """Append a clipboard message."""
+    vp_put_u8(out, VP_DEV_CLIPBOARD)
+    vp_put_u32be(out, vp_utf8_len(text))
+    vp_utf8_append(out, text)
+
+def vp_dev_put_ack(out: list[int], sequence: int) -> None:
+    """Append a clipboard acknowledgement."""
+    vp_put_u8(out, VP_DEV_ACK_CLIPBOARD)
+    vp_put_i64be(out, sequence)
+
+def vp_dev_put_uhid_output(out: list[int], uhid_id: int, data: list[int], start: int, end: int) -> None:
+    """Append a UHID output message."""
+    vp_put_u8(out, VP_DEV_UHID_OUTPUT)
+    vp_put_u16be(out, uhid_id)
+    vp_put_u16be(out, end - start)
+    vp_append_range(out, data, start, end)
+
+def vp_dev_put_control_lock(out: list[int], busy: bool) -> None:
+    """Append a control-lock message."""
+    vp_put_u8(out, VP_DEV_CONTROL_LOCK)
+    if busy:
+        vp_put_u8(out, 1)
+    else:
+        vp_put_u8(out, 0)
+
+def vp_control_locked(last_busy_ms: int, now_ms: int) -> bool:
+    """True while the last busy report (at `last_busy_ms`, or a negative value
+    for "never / released") is younger than the 3 s overlay time."""
+    if last_busy_ms < 0:
+        return False
+    return now_ms - last_busy_ms < VP_CONTROL_LOCK_TTL_MS

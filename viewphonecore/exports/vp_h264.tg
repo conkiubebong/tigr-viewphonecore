@@ -1,0 +1,6 @@
+# Compatibility entry for vp_h264.
+from viewphonecore.media.vp_h264 import VP_NAL_SLICE, VP_NAL_IDR, VP_NAL_SEI, VP_NAL_SPS, VP_NAL_PPS, VP_NAL_AUD, VP_SLICE_P, VP_SLICE_B
+from viewphonecore.media.vp_h264 import VP_SLICE_I, VP_SLICE_SP, VP_SLICE_SI, vp_h264_find_start, vp_h264_start_begin, VpNalIndex, vp_h264_index, vp_h264_has_type
+from viewphonecore.media.vp_h264 import vp_h264_is_key, VpAuList, vp_h264_split_aus, vp_h264_rbsp, VpBits, vp_h264_skip_scaling_list, vp_h264_skip_hrd, VpSps
+from viewphonecore.media.vp_h264 import vp_h264_is_high_family, vp_h264_parse_vui, vp_h264_parse_sps, vp_h264_profile_name, vp_h264_level_name, vp_h264_fps_x1000, VpPps, vp_h264_parse_pps
+from viewphonecore.media.vp_h264 import vp_h264_slice_info, VpSliceHeader, vp_h264_parse_slice_header

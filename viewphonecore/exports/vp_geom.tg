@@ -1,0 +1,4 @@
+# Compatibility entry for vp_geom.
+from vp_control import vp_clamp01
+from viewphonecore.geometry.vp_geom import vp_unrotate, vp_rotate, vp_span, vp_window_to_frame, vp_frame_to_window, vp_frame_to_device, vp_device_to_frame, vp_window_to_device
+from viewphonecore.geometry.vp_geom import vp_device_to_window, vp_pict_aspect, vp_shape_rot, vp_disp_aspect, vp_picture_size

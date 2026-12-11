@@ -1,0 +1,5 @@
+# Compatibility entry for vp_fit.
+from viewphonecore.geometry.vp_fit import VP_FIT_STEPS, VP_FIT_SETTLE_MS, VP_FIT_REFRESH_MS, VP_FIT_THUMB_FLOOR, VP_FIT_TILE_STEP_MAX, VP_FIT_DEFAULT_THUMB, VP_QUALITY_BPS, VP_QUALITY_FPS_CAP
+from viewphonecore.geometry.vp_fit import VP_SMALL_FPS, VP_LARGE_FPS, VP_FIT_NONE, VP_FIT_REQUEST, VP_FIT_DROP, vp_round_pos, vp_stream_step, vp_default_ratio
+from viewphonecore.geometry.vp_fit import vp_screen_ratio, vp_dpr, vp_phys, vp_fit_bitrate, vp_quality_res_scale, vp_tile_bpp, VpThumbSpec, vp_thumb_spec
+from viewphonecore.geometry.vp_fit import VpFitSync

@@ -1,0 +1,232 @@
+# tigr-viewphone-core / vp_watchdog.tg
+#
+# Watchdog and restart policies of one video stream, as state machines driven
+# by an injected clock (study section 3, "watchdog / reconnect").
+#
+#   VpWatchdog     looked at every 2 s on the main stream: no first frame ->
+#                  nudge with keyframe requests, then restart; frames stopped
+#                  -> keyframe request, then encoder reset, then restart
+#                  (app/core/src/local.rs:1444-1481, 2053-2160)
+#   VpSupervisor   what happens after a run of the stream ended: restart
+#                  pause with exponential back-off, giving up after repeated
+#                  runs without a frame (local.rs:1659-1771)
+#
+# Why the escalation exists: heartbeats keep arriving every 2 s whether the
+# encoder is healthy or dead, and a healthy encoder showing a still screen
+# also stops sending frames after about 10 s. From the PC both look the
+# same, so the watchdog probes: a healthy encoder answers a keyframe request,
+# a dead one does not.
+
+from vp_keyframe import VpMinGap, VpSyncRequester, VP_KF_NONE, VP_KF_RESET_VIDEO, VP_KF_REQUEST_SYNC_FRAME
+
+VP_WD_TICK_MS: int = 2000
+VP_WD_IDR_AFTER_MS: int = 12000
+VP_WD_RESET_AFTER_MS: int = 4000
+VP_WD_RESTART_AFTER_MS: int = 5000
+VP_FIRST_FRAME_NUDGE_AFTER_MS: int = 8000
+VP_FIRST_FRAME_NUDGE_EVERY_MS: int = 5000
+VP_FIRST_FRAME_GIVEUP_MS: int = 30000
+# One recovery cycle per phone per 120 s; one restart in the whole program
+# per 3 s.
+VP_WD_RESTART_BACKOFF_MS: int = 120000
+VP_WD_GLOBAL_RESTART_GAP_MS: int = 3000
+
+# Results of VpWatchdog.tick. Positive values are control message types to
+# write; negative values end the run (the supervisor restarts the stream).
+VP_WD_NONE: int = 0
+VP_WD_RESET_VIDEO: int = 17
+VP_WD_REQUEST_SYNC_FRAME: int = 101
+VP_WD_RESTART_NO_FIRST_FRAME: int = -1
+VP_WD_RESTART_FROZEN: int = -2
+
+VP_GIVE_UP_AFTER: int = 8
+VP_GIVE_UP_LOAD_AFTER: int = 20
+VP_GIVE_UP_WAIT_MS: int = 60000
+
+class VpWatchdog:
+    """Progress watchdog of a main stream. Call `tick` every 2 s with the
+    receiver's media-packet count. Times are `now_ms` values; -1 in a field
+    means "not set".
+
+    `tick` needs three collaborators owned by the caller:
+      requester  the stream's VpSyncRequester (first-frame nudges go through
+                 its rate limit and its sync/reset choice)
+      global     one VpMinGap(VP_WD_GLOBAL_RESTART_GAP_MS) shared by every
+                 stream of the program
+      budget     one VpMinGap(VP_WD_RESTART_BACKOFF_MS) per phone
+
+    No first frame yet:
+      * 30 s without one -> restart, if the global gate and then the phone's
+        budget allow it (the global gate is consumed even when the phone's
+        budget then refuses, as in the app);
+      * otherwise, from 8 s on, a keyframe request every 5 s.
+    Frames arrived since the last tick: everything is reset.
+    Frames stopped (same count as at the last tick), in this order:
+      * 12 s frozen -> if the phone's budget allows a recovery cycle, send
+        REQUEST_SYNC_FRAME; if not, do nothing until frames move again;
+      * 4 s after that request, still frozen -> RESET_VIDEO;
+      * 5 s after the reset, still frozen -> restart when the global gate
+        allows (asked again at every tick until it does)."""
+    frames: int
+    frozen_ms: int
+    idr_ms: int
+    reset_ms: int
+    throttled: bool
+    zero_ms: int
+    nudge_ms: int
+
+    def __init__(self) -> None:
+        self.frames = 0
+        self.frozen_ms = -1
+        self.idr_ms = -1
+        self.reset_ms = -1
+        self.throttled = False
+        self.zero_ms = -1
+        self.nudge_ms = -1
+
+    def clear_marks(self) -> None:
+        """Internal: forget the frozen-stream escalation."""
+        self.frozen_ms = -1
+        self.idr_ms = -1
+        self.reset_ms = -1
+        self.throttled = False
+
+    def tick(self, now_ms: int, frames: int, requester: VpSyncRequester, global_gate: VpMinGap, budget: VpMinGap) -> int:
+        """One look at the stream; returns a VP_WD_* value."""
+        if frames == 0:
+            if self.zero_ms < 0:
+                self.zero_ms = now_ms
+            waited = now_ms - self.zero_ms
+            if waited >= VP_FIRST_FRAME_GIVEUP_MS:
+                if global_gate.allow(now_ms):
+                    if budget.allow(now_ms):
+                        return VP_WD_RESTART_NO_FIRST_FRAME
+            action = VP_WD_NONE
+            if waited >= VP_FIRST_FRAME_NUDGE_AFTER_MS and (self.nudge_ms < 0 or now_ms - self.nudge_ms >= VP_FIRST_FRAME_NUDGE_EVERY_MS):
+                action = requester.request(now_ms, frames)
+                self.nudge_ms = now_ms
+            self.frames = 0
+            self.clear_marks()
+            return action
+        if frames != self.frames:
+            self.frames = frames
+            self.clear_marks()
+            self.zero_ms = -1
+            self.nudge_ms = -1
+            return VP_WD_NONE
+        if self.throttled:
+            return VP_WD_NONE
+        if self.frozen_ms < 0:
+            self.frozen_ms = now_ms
+        if self.reset_ms >= 0:
+            if now_ms - self.reset_ms >= VP_WD_RESTART_AFTER_MS:
+                if global_gate.allow(now_ms):
+                    return VP_WD_RESTART_FROZEN
+            return VP_WD_NONE
+        if self.idr_ms >= 0:
+            if now_ms - self.idr_ms >= VP_WD_RESET_AFTER_MS:
+                self.reset_ms = now_ms
+                return VP_WD_RESET_VIDEO
+            return VP_WD_NONE
+        if now_ms - self.frozen_ms >= VP_WD_IDR_AFTER_MS:
+            if budget.allow(now_ms):
+                requester.mark_sent(now_ms)
+                self.idr_ms = now_ms
+                return VP_WD_REQUEST_SYNC_FRAME
+            self.throttled = True
+        return VP_WD_NONE
+
+def vp_ascii_lower(s: str) -> str:
+    """`s` with A-Z turned into a-z."""
+    out = ""
+    i = 0
+    n = len(s)
+    while i < n:
+        c = ord(s[i])
+        if c >= 65 and c <= 90:
+            out = out + chr(c + 32)
+        else:
+            out = out + s[i]
+        i = i + 1
+    return out
+
+def vp_text_contains(hay: str, needle: str) -> bool:
+    """True when `needle` occurs in `hay`."""
+    n = len(hay)
+    m = len(needle)
+    if m == 0:
+        return True
+    i = 0
+    while i + m <= n:
+        j = 0
+        while j < m and hay[i + j] == needle[j]:
+            j = j + 1
+        if j == m:
+            return True
+        i = i + 1
+    return False
+
+def vp_is_load_error(text: str) -> bool:
+    """True when the error text of a failed run points at a congested adb
+    server rather than at a broken phone-side server (local.rs:1721-1724).
+    Such runs are retried far longer before giving up."""
+    e = vp_ascii_lower(text)
+    return vp_text_contains(e, "timeout") or vp_text_contains(e, "did not start listening") or vp_text_contains(e, "no dummy byte") or vp_text_contains(e, "adb server") or vp_text_contains(e, "no answer")
+
+class VpSupervisor:
+    """Restart policy between runs of one stream.
+
+    After each run call `on_run_end`; it returns how long to wait before the
+    next run and sets `gave_up`:
+      * a run that produced frames resets both failure counters; the next
+        run starts after 1 s;
+      * a run without frames counts as a "load" failure when its error text
+        says the adb server was congested, otherwise as a "no frame" failure;
+      * the pause is 1, 2, 4, 8, 15, 15... s by the larger counter, plus
+        `jitter` modulo 700 ms (pass any random number: it keeps many phones
+        from retrying in step);
+      * a main stream gives up after 8 no-frame runs or 20 load runs: the
+        counters are reset, the wait is 60 s (or until the user asks to
+        retry), and after it the stream ends so that the phone is set up
+        again from the start. The large view's stream never gives up."""
+    large: bool
+    no_frame_runs: int
+    load_runs: int
+    gave_up: bool
+    restarts: int
+
+    def __init__(self, large: bool) -> None:
+        self.large = large
+        self.no_frame_runs = 0
+        self.load_runs = 0
+        self.gave_up = False
+        self.restarts = 0
+
+    def on_run_end(self, got_frames: bool, load_error: bool, jitter: int) -> int:
+        """Record how a run ended; returns the wait in ms before the next."""
+        if not self.large:
+            self.restarts = self.restarts + 1
+        if got_frames:
+            self.no_frame_runs = 0
+            self.load_runs = 0
+        elif load_error:
+            self.load_runs = self.load_runs + 1
+        else:
+            self.no_frame_runs = self.no_frame_runs + 1
+        self.gave_up = (not self.large) and (self.no_frame_runs >= VP_GIVE_UP_AFTER or self.load_runs >= VP_GIVE_UP_LOAD_AFTER)
+        if self.gave_up:
+            self.no_frame_runs = 0
+            self.load_runs = 0
+            return VP_GIVE_UP_WAIT_MS
+        fails = self.no_frame_runs
+        if self.load_runs > fails:
+            fails = self.load_runs
+        if got_frames or fails == 0:
+            return 1000
+        shift = fails - 1
+        if shift > 4:
+            shift = 4
+        secs = 1 << shift
+        if secs > 15:
+            secs = 15
+        return secs * 1000 + jitter % 700

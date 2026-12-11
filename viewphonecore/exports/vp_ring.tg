@@ -1,0 +1,4 @@
+# Compatibility entry for vp_ring.
+from vp_bytes import vp_append_range
+from viewphonecore.stream.vp_ring import VP_RING_CAP, VP_RECV_EMPTY, VP_RECV_LAGGED, VP_RECV_WAIT_MS, VP_DORMANT_FREE_MS, VP_UNWATCH_AFTER_MS, VP_CON_SKIP, VP_CON_DECODE
+from viewphonecore.stream.vp_ring import VpRingCursor, VpUnitRing, VpConsumer

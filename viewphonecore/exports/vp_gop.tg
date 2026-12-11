@@ -1,0 +1,3 @@
+# Compatibility entry for vp_gop.
+from vp_bytes import vp_append_range
+from viewphonecore.media.vp_gop import VP_GOP_CAP, VP_GOP_MAX_BYTES, VP_GOP_RESYNC_MAX, VP_PUB_FORWARD, VP_PUB_STORED, VP_PUB_REQUEST_IDR, VP_PUB_OVERFLOW, VpGopCache

@@ -1,0 +1,5 @@
+# Compatibility entry for vp_lane.
+from vp_bytes import vp_append_range
+from vp_control import vp_ctl_is_move, vp_ctl_has_move_pointer, vp_ctl_pointer_at
+from viewphonecore.stream.vp_lane import VP_LANE_SOFT_CAP, VP_LANE_HARD_CAP, VP_STREAM_CHANNEL_CAP, VP_LANE_EMPTY, VP_LANE_INPUT, VP_LANE_PING, VP_ADMIT_QUEUE, VP_ADMIT_DROP
+from viewphonecore.stream.vp_lane import VP_ADMIT_WAIT, VP_WRITE_DEADLINE_MS, VP_WRITE_ATTEMPTS, VpMsgList, VpInputLane, vp_writer_take, vp_stream_admit, vp_write_retry_delay

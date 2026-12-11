@@ -1,0 +1,5 @@
+# Compatibility entry for vp_watchdog.
+from vp_keyframe import VpMinGap, VpSyncRequester, VP_KF_NONE, VP_KF_RESET_VIDEO, VP_KF_REQUEST_SYNC_FRAME
+from viewphonecore.stream.vp_watchdog import VP_WD_TICK_MS, VP_WD_IDR_AFTER_MS, VP_WD_RESET_AFTER_MS, VP_WD_RESTART_AFTER_MS, VP_FIRST_FRAME_NUDGE_AFTER_MS, VP_FIRST_FRAME_NUDGE_EVERY_MS, VP_FIRST_FRAME_GIVEUP_MS, VP_WD_RESTART_BACKOFF_MS
+from viewphonecore.stream.vp_watchdog import VP_WD_GLOBAL_RESTART_GAP_MS, VP_WD_NONE, VP_WD_RESET_VIDEO, VP_WD_REQUEST_SYNC_FRAME, VP_WD_RESTART_NO_FIRST_FRAME, VP_WD_RESTART_FROZEN, VP_GIVE_UP_AFTER, VP_GIVE_UP_LOAD_AFTER
+from viewphonecore.stream.vp_watchdog import VP_GIVE_UP_WAIT_MS, VpWatchdog, vp_ascii_lower, vp_text_contains, vp_is_load_error, VpSupervisor

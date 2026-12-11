@@ -1,0 +1,733 @@
+# tigr-viewphone-core / vp_tiers.tg
+#
+# Encoder tiers (study section 3, "tier merge and clamps"; section 1.4 for
+# the two-encoder large view). A tier is three numbers for the phone's
+# encoder: longest side in pixels, bit rate, frames per second. Every phone
+# has a thumbnail tier and a focus tier (the large view).
+#
+#   VpTiers          the two tiers of a phone plus the "fit" flag
+#   vp_tiers_clamp   limits of a viewer's request
+#   VpTierRequests   what the viewers ask for, merged into one VpTiers
+#   VpStreamTier     how a tier change reaches a running stream: nothing, a
+#                    bit-rate change, a settings change, or deferred until
+#                    the first frame (app/core/src/local.rs:1646-1657,
+#                    2076-2088, 2177-2201)
+#   VpDualDevice     tier selection of one phone and the state machine of
+#                    the large view's own encoder (devices.rs:842-973)
+#   VpLargeView      which of the two streams a large view shows
+#                    (devices.rs:1241-1336)
+#
+# Left out on purpose (business rules, not protocol or picture logic): the
+# rented-phone / admin / customer distinctions of the app's tier merge and
+# the per-customer ceilings. `VpTierRequests.merged` is the app's rule for a
+# phone that is not rented: every request counts.
+
+VP_TIER_THUMB: int = 0
+VP_TIER_FOCUS: int = 1
+VP_TIER_IDLE: int = 2
+
+VP_TIER_MIN_SIZE: int = 96
+VP_TIER_THUMB_MAX_SIZE: int = 1600
+VP_TIER_FOCUS_MAX_SIZE: int = 2560
+VP_TIER_MIN_RATE: int = 10000
+VP_TIER_THUMB_MAX_RATE: int = 8000000
+VP_TIER_FOCUS_MAX_RATE: int = 16000000
+VP_TIER_MAX_FPS: int = 60
+VP_TIER_REQUEST_TTL_MS: int = 150000
+VP_TIER_IDLE_RATE: int = 30000
+VP_SW_ONLY_MAX_SIZE: int = 600
+VP_SW_ONLY_MAX_FPS: int = 20
+
+# Ceilings of the large view's own (second) encoder.
+VP_DUAL_MAX_SIZE: int = 960
+VP_DUAL_MAX_FPS: int = 24
+VP_DUAL_MAX_BITRATE: int = 2500000
+VP_DUAL_START_WAIT_MS: int = 6000
+
+VP_DUAL_OFF: int = 0
+VP_DUAL_STARTING: int = 1
+VP_DUAL_ON: int = 2
+VP_DUAL_NO: int = 3
+
+# The large view falls back to the main stream when its own stream has been
+# quiet this long (shorter while the user is touching the phone).
+VP_LARGE_IDLE_MS: int = 800
+VP_LARGE_IDLE_BUSY_MS: int = 200
+VP_INTERACT_WINDOW_MS: int = 1200
+
+# Messages VpDualDevice asks the caller to send to the phone side.
+VP_SENT_SET_TIER: int = 1
+VP_SENT_LARGE_ON: int = 2
+VP_SENT_LARGE_OFF: int = 3
+VP_SENT_REQUEST_IDR: int = 4
+
+# Results of VpStreamTier.set.
+VP_TIER_ACT_NONE: int = 0
+VP_TIER_ACT_DEFER: int = 1
+VP_TIER_ACT_SETTINGS: int = 100
+VP_TIER_ACT_BITRATE: int = 102
+
+# Results of VpLargeView.
+VP_LV_SKIP: int = 0
+VP_LV_DELIVER: int = 1
+VP_LV_GAP: int = 2
+VP_LV_SKIP_WANT_KEY: int = 3
+
+class VpTierCfg:
+    """One tier: longest side (pixels), bit rate (bits/s), frames per second."""
+    max_size: int
+    bit_rate: int
+    max_fps: int
+
+    def __init__(self, max_size: int, bit_rate: int, max_fps: int) -> None:
+        self.max_size = max_size
+        self.bit_rate = bit_rate
+        self.max_fps = max_fps
+
+class VpTiers:
+    """The tiers of one phone. A new object holds the app's defaults:
+    thumbnail 264 px / 50 kbit/s / 5 fps, focus 1280 px / 4 Mbit/s / 30 fps,
+    fit off. "fit" (high performance) means the sizes are the real sizes of
+    the pictures on screen and the large view may get its own encoder."""
+    thumb_size: int
+    thumb_rate: int
+    thumb_fps: int
+    focus_size: int
+    focus_rate: int
+    focus_fps: int
+    fit: bool
+
+    def __init__(self) -> None:
+        self.thumb_size = 264
+        self.thumb_rate = 50000
+        self.thumb_fps = 5
+        self.focus_size = 1280
+        self.focus_rate = 4000000
+        self.focus_fps = 30
+        self.fit = False
+
+def vp_clamp_int(v: int, lo: int, hi: int) -> int:
+    """`v` limited to lo..hi."""
+    if v < lo:
+        return lo
+    if v > hi:
+        return hi
+    return v
+
+def vp_tiers_make(thumb_size: int, thumb_rate: int, thumb_fps: int, focus_size: int, focus_rate: int, focus_fps: int, fit: bool) -> VpTiers:
+    """A VpTiers with the given values (not clamped)."""
+    t = VpTiers()
+    t.thumb_size = thumb_size
+    t.thumb_rate = thumb_rate
+    t.thumb_fps = thumb_fps
+    t.focus_size = focus_size
+    t.focus_rate = focus_rate
+    t.focus_fps = focus_fps
+    t.fit = fit
+    return t
+
+def vp_tiers_clamp(t: VpTiers) -> VpTiers:
+    """A viewer's request brought inside the limits (devices.rs:1505-1510):
+    size 96..1600 (thumbnail) or 96..2560 (focus), bit rate 10 000..8 000 000
+    or ..16 000 000, fps 1..60."""
+    return vp_tiers_make(
+        vp_clamp_int(t.thumb_size, VP_TIER_MIN_SIZE, VP_TIER_THUMB_MAX_SIZE),
+        vp_clamp_int(t.thumb_rate, VP_TIER_MIN_RATE, VP_TIER_THUMB_MAX_RATE),
+        vp_clamp_int(t.thumb_fps, 1, VP_TIER_MAX_FPS),
+        vp_clamp_int(t.focus_size, VP_TIER_MIN_SIZE, VP_TIER_FOCUS_MAX_SIZE),
+        vp_clamp_int(t.focus_rate, VP_TIER_MIN_RATE, VP_TIER_FOCUS_MAX_RATE),
+        vp_clamp_int(t.focus_fps, 1, VP_TIER_MAX_FPS),
+        t.fit)
+
+def vp_tiers_equal(a: VpTiers, b: VpTiers) -> bool:
+    """True when all seven values are the same."""
+    return a.thumb_size == b.thumb_size and a.thumb_rate == b.thumb_rate and a.thumb_fps == b.thumb_fps and a.focus_size == b.focus_size and a.focus_rate == b.focus_rate and a.focus_fps == b.focus_fps and a.fit == b.fit
+
+def vp_tier_for(kind: int, t: VpTiers, sw_only: bool) -> VpTierCfg:
+    """Encoder settings for a tier kind (devices.rs:910-929). A phone that
+    only has a software encoder gets its focus tier capped at 600 px and
+    20 fps. The idle tier is the thumbnail size at no more than 30 kbit/s and
+    1 fps (the app has the idle tier switched off; it is kept for
+    completeness)."""
+    if kind == VP_TIER_FOCUS:
+        size = t.focus_size
+        fps = t.focus_fps
+        if sw_only:
+            if size > VP_SW_ONLY_MAX_SIZE:
+                size = VP_SW_ONLY_MAX_SIZE
+            if fps > VP_SW_ONLY_MAX_FPS:
+                fps = VP_SW_ONLY_MAX_FPS
+        return VpTierCfg(size, t.focus_rate, fps)
+    if kind == VP_TIER_IDLE:
+        rate = t.thumb_rate
+        if rate > VP_TIER_IDLE_RATE:
+            rate = VP_TIER_IDLE_RATE
+        return VpTierCfg(t.thumb_size, rate, 1)
+    return VpTierCfg(t.thumb_size, t.thumb_rate, t.thumb_fps)
+
+def vp_dual_tier(t: VpTiers, sw_only: bool) -> VpTierCfg:
+    """Settings of the large view's own encoder: the focus tier under the
+    ceilings 960 px / 24 fps / 2.5 Mbit/s (it runs next to the main encoder)."""
+    f = vp_tier_for(VP_TIER_FOCUS, t, sw_only)
+    size = f.max_size
+    if size > VP_DUAL_MAX_SIZE:
+        size = VP_DUAL_MAX_SIZE
+    fps = f.max_fps
+    if fps > VP_DUAL_MAX_FPS:
+        fps = VP_DUAL_MAX_FPS
+    rate = f.bit_rate
+    if rate > VP_DUAL_MAX_BITRATE:
+        rate = VP_DUAL_MAX_BITRATE
+    return VpTierCfg(size, rate, fps)
+
+class VpTierRequests:
+    """The viewers' live tier requests and their merge (devices.rs:1500-1600).
+
+    A viewer sends its wanted tiers when it opens, when they change and once
+    a minute. A request not refreshed for 150 s is dropped.
+
+    Merge (`merged`):
+      * thumbnail: per-field maximum over all requests;
+      * focus and fit: taken from the request whose focus settings changed
+        last (one encoder per phone, so the viewer who touched its large-view
+        settings last decides);
+      * when fit is on: if another fit request asks for a larger focus size,
+        that size is used, and bit rate and fps become at least what that
+        request asked for (the shared picture must be big enough for the
+        biggest view);
+      * no request at all: the defaults.
+    Requests are kept in arrival order and ties are resolved in that order;
+    the app keeps them in a hash map, where ties fall arbitrarily."""
+    viewer: list[str]
+    thumb_size: list[int]
+    thumb_rate: list[int]
+    thumb_fps: list[int]
+    focus_size: list[int]
+    focus_rate: list[int]
+    focus_fps: list[int]
+    fit: list[bool]
+    at_ms: list[int]
+    focus_changed_ms: list[int]
+
+    def __init__(self) -> None:
+        self.viewer = []
+        self.thumb_size = []
+        self.thumb_rate = []
+        self.thumb_fps = []
+        self.focus_size = []
+        self.focus_rate = []
+        self.focus_fps = []
+        self.fit = []
+        self.at_ms = []
+        self.focus_changed_ms = []
+
+    def count(self) -> int:
+        """Number of live requests."""
+        return len(self.viewer)
+
+    def find(self, viewer: str) -> int:
+        """Index of `viewer`'s request, or -1."""
+        i = 0
+        n = len(self.viewer)
+        while i < n:
+            if self.viewer[i] == viewer:
+                return i
+            i = i + 1
+        return -1
+
+    def request(self, viewer: str, wanted: VpTiers, now_ms: int) -> None:
+        """Record (or refresh) a viewer's request; it is clamped first. The
+        time of its last focus change is kept when focus and fit are the
+        same as before."""
+        t = vp_tiers_clamp(wanted)
+        i = self.find(viewer)
+        if i < 0:
+            self.viewer.append(viewer)
+            self.thumb_size.append(t.thumb_size)
+            self.thumb_rate.append(t.thumb_rate)
+            self.thumb_fps.append(t.thumb_fps)
+            self.focus_size.append(t.focus_size)
+            self.focus_rate.append(t.focus_rate)
+            self.focus_fps.append(t.focus_fps)
+            self.fit.append(t.fit)
+            self.at_ms.append(now_ms)
+            self.focus_changed_ms.append(now_ms)
+            return
+        same = self.focus_size[i] == t.focus_size and self.focus_rate[i] == t.focus_rate and self.focus_fps[i] == t.focus_fps and self.fit[i] == t.fit
+        self.thumb_size[i] = t.thumb_size
+        self.thumb_rate[i] = t.thumb_rate
+        self.thumb_fps[i] = t.thumb_fps
+        self.focus_size[i] = t.focus_size
+        self.focus_rate[i] = t.focus_rate
+        self.focus_fps[i] = t.focus_fps
+        self.fit[i] = t.fit
+        self.at_ms[i] = now_ms
+        if not same:
+            self.focus_changed_ms[i] = now_ms
+
+    def keep_only(self, keep: list[bool]) -> None:
+        """Internal: rebuild the lists with the entries marked True."""
+        k_viewer: list[str] = []
+        k1: list[int] = []
+        k2: list[int] = []
+        k3: list[int] = []
+        k4: list[int] = []
+        k5: list[int] = []
+        k6: list[int] = []
+        k_fit: list[bool] = []
+        k_at: list[int] = []
+        k_fc: list[int] = []
+        i = 0
+        n = len(self.viewer)
+        while i < n:
+            if keep[i]:
+                k_viewer.append(self.viewer[i])
+                k1.append(self.thumb_size[i])
+                k2.append(self.thumb_rate[i])
+                k3.append(self.thumb_fps[i])
+                k4.append(self.focus_size[i])
+                k5.append(self.focus_rate[i])
+                k6.append(self.focus_fps[i])
+                k_fit.append(self.fit[i])
+                k_at.append(self.at_ms[i])
+                k_fc.append(self.focus_changed_ms[i])
+            i = i + 1
+        self.viewer = k_viewer
+        self.thumb_size = k1
+        self.thumb_rate = k2
+        self.thumb_fps = k3
+        self.focus_size = k4
+        self.focus_rate = k5
+        self.focus_fps = k6
+        self.fit = k_fit
+        self.at_ms = k_at
+        self.focus_changed_ms = k_fc
+
+    def drop(self, viewer: str) -> bool:
+        """Remove a viewer's request at once; False when it had none."""
+        i = self.find(viewer)
+        if i < 0:
+            return False
+        keep: list[bool] = []
+        k = 0
+        n = len(self.viewer)
+        while k < n:
+            keep.append(k != i)
+            k = k + 1
+        self.keep_only(keep)
+        return True
+
+    def expire(self, now_ms: int) -> int:
+        """Drop requests not refreshed for 150 s; returns how many."""
+        keep: list[bool] = []
+        gone = 0
+        k = 0
+        n = len(self.viewer)
+        while k < n:
+            alive = now_ms - self.at_ms[k] < VP_TIER_REQUEST_TTL_MS
+            keep.append(alive)
+            if not alive:
+                gone = gone + 1
+            k = k + 1
+        if gone > 0:
+            self.keep_only(keep)
+        return gone
+
+    def merged(self) -> VpTiers:
+        """The tiers the phone should use now."""
+        out = VpTiers()
+        n = len(self.viewer)
+        if n == 0:
+            return out
+        out.thumb_size = self.thumb_size[0]
+        out.thumb_rate = self.thumb_rate[0]
+        out.thumb_fps = self.thumb_fps[0]
+        out.focus_size = self.focus_size[0]
+        out.focus_rate = self.focus_rate[0]
+        out.focus_fps = self.focus_fps[0]
+        out.fit = self.fit[0]
+        at = self.focus_changed_ms[0]
+        i = 1
+        while i < n:
+            if self.thumb_size[i] > out.thumb_size:
+                out.thumb_size = self.thumb_size[i]
+            if self.thumb_rate[i] > out.thumb_rate:
+                out.thumb_rate = self.thumb_rate[i]
+            if self.thumb_fps[i] > out.thumb_fps:
+                out.thumb_fps = self.thumb_fps[i]
+            if self.focus_changed_ms[i] > at:
+                out.focus_size = self.focus_size[i]
+                out.focus_rate = self.focus_rate[i]
+                out.focus_fps = self.focus_fps[i]
+                out.fit = self.fit[i]
+                at = self.focus_changed_ms[i]
+            i = i + 1
+        if not out.fit:
+            return out
+        # The biggest view among those in fit mode (the last one on a tie).
+        big = -1
+        i = 0
+        while i < n:
+            if self.fit[i]:
+                if big < 0 or self.focus_size[i] >= self.focus_size[big]:
+                    big = i
+            i = i + 1
+        if big < 0 or self.focus_size[big] <= out.focus_size:
+            return out
+        out.focus_size = self.focus_size[big]
+        if self.focus_rate[big] > out.focus_rate:
+            out.focus_rate = self.focus_rate[big]
+        if self.focus_fps[big] > out.focus_fps:
+            out.focus_fps = self.focus_fps[big]
+        return out
+
+class VpStreamTier:
+    """The tier a running stream was last told, and what a new tier needs.
+
+    `set` merges the new values (a field of 0 means "keep") and returns:
+      VP_TIER_ACT_NONE      nothing changed: the encoder is left alone
+      VP_TIER_ACT_BITRATE   only the bit rate changed and the change is
+                            "soft": send SET_BITRATE (102), no restart
+      VP_TIER_ACT_DEFER     no frame has arrived yet: some encoders crash on
+                            a settings change before their first frame, and
+                            the server would ignore the size anyway. Call
+                            `first_frame_due(frames)` every 50 ms; when it
+                            returns True send the settings (100).
+      VP_TIER_ACT_SETTINGS  send CHANGE_VIDEO_SETTINGS (100) now
+    The message bodies are built by vp_control.tg from `max_size`,
+    `bit_rate`, `max_fps`."""
+    max_size: int
+    bit_rate: int
+    max_fps: int
+    soft_bitrate: bool
+    resend: bool
+
+    def __init__(self, max_size: int, bit_rate: int, max_fps: int) -> None:
+        self.max_size = max_size
+        self.bit_rate = bit_rate
+        self.max_fps = max_fps
+        self.soft_bitrate = True
+        self.resend = False
+
+    def merge(self, max_size: int, bit_rate: int, max_fps: int, soft_bitrate: bool) -> bool:
+        """Take the fields that are above 0 and the soft flag; True when a
+        value changed. This alone is what happens to a tier that arrives
+        while the stream is between two runs."""
+        changed = False
+        if max_size > 0 and max_size != self.max_size:
+            self.max_size = max_size
+            changed = True
+        if bit_rate > 0 and bit_rate != self.bit_rate:
+            self.bit_rate = bit_rate
+            changed = True
+        if max_fps > 0 and max_fps != self.max_fps:
+            self.max_fps = max_fps
+            changed = True
+        self.soft_bitrate = soft_bitrate
+        return changed
+
+    def set(self, max_size: int, bit_rate: int, max_fps: int, soft_bitrate: bool, frames: int) -> int:
+        """A new tier for the running stream; `frames` is the receiver's
+        media-packet count."""
+        old_size = self.max_size
+        old_fps = self.max_fps
+        if not self.merge(max_size, bit_rate, max_fps, soft_bitrate):
+            return VP_TIER_ACT_NONE
+        if soft_bitrate and self.max_size == old_size and self.max_fps == old_fps:
+            return VP_TIER_ACT_BITRATE
+        if frames == 0:
+            self.resend = True
+            return VP_TIER_ACT_DEFER
+        return VP_TIER_ACT_SETTINGS
+
+    def first_frame_due(self, frames: int) -> bool:
+        """True once when a deferred settings change can be sent."""
+        if self.resend and frames > 0:
+            self.resend = False
+            return True
+        return False
+
+class VpDualDevice:
+    """Tier selection of one phone and the life of the large view's own
+    encoder.
+
+    Inputs are fields the caller sets and then calls `apply_tier(now_ms)`:
+    `large_viewers` (open large views), `dual_allowed`, `cap_dual` (the
+    phone side can run a second encoder), `sw_only`, `keep_until_ms` (keep
+    the second encoder warm until then after the last large view closed),
+    and the tiers through `set_tiers`.
+
+    What must be sent to the phone side is appended to a log: entry `i` is
+    `sent_code[i]` (VP_SENT_*) with `sent_size[i]`, `sent_rate[i]`,
+    `sent_fps[i]` for SET_TIER and LARGE_ON.
+
+    Rules:
+      * the second encoder is wanted while a large view is open (or kept
+        warm), fit is on, it is allowed, the phone can, and it has not been
+        given up for this connection;
+      * wanted and off -> STARTING: LARGE_ON is sent and large-stream units
+        are dropped until its first keyframe (`publish_large`), which makes
+        it ON;
+      * not wanted and starting/on -> OFF: LARGE_OFF;
+      * `check_dual_start`: still STARTING after 6 s -> given up (NO) for
+        this connection: LARGE_OFF, and the main stream takes the focus tier;
+      * the main stream's tier is focus while a large view is open and the
+        second encoder is neither starting nor on; otherwise thumbnail. A
+        change of kind sends SET_TIER."""
+    dual: int
+    dual_since_ms: int
+    large_gap: bool
+    large_viewers: int
+    dual_allowed: bool
+    cap_dual: bool
+    sw_only: bool
+    keep_until_ms: int
+    tier: int
+    thumb_size: int
+    thumb_rate: int
+    thumb_fps: int
+    focus_size: int
+    focus_rate: int
+    focus_fps: int
+    fit: bool
+    sent_code: list[int]
+    sent_size: list[int]
+    sent_rate: list[int]
+    sent_fps: list[int]
+
+    def __init__(self, cap_dual: bool) -> None:
+        self.dual = 0
+        self.dual_since_ms = 0
+        self.large_gap = False
+        self.large_viewers = 0
+        self.dual_allowed = False
+        self.cap_dual = cap_dual
+        self.sw_only = False
+        self.keep_until_ms = 0
+        self.tier = 0
+        self.thumb_size = 264
+        self.thumb_rate = 50000
+        self.thumb_fps = 5
+        self.focus_size = 1280
+        self.focus_rate = 4000000
+        self.focus_fps = 30
+        self.fit = False
+        self.sent_code = []
+        self.sent_size = []
+        self.sent_rate = []
+        self.sent_fps = []
+
+    def tiers(self) -> VpTiers:
+        """The phone's current tiers."""
+        return vp_tiers_make(self.thumb_size, self.thumb_rate, self.thumb_fps, self.focus_size, self.focus_rate, self.focus_fps, self.fit)
+
+    def reset_tiers(self, fit: bool) -> None:
+        """The default tiers with the given fit flag, recorded without
+        sending anything (the state of a phone that has just been welcomed
+        with these values)."""
+        self.thumb_size = 264
+        self.thumb_rate = 50000
+        self.thumb_fps = 5
+        self.focus_size = 1280
+        self.focus_rate = 4000000
+        self.focus_fps = 30
+        self.fit = fit
+
+    def log(self, code: int, size: int, rate: int, fps: int) -> None:
+        """Internal: append to the sent log."""
+        self.sent_code.append(code)
+        self.sent_size.append(size)
+        self.sent_rate.append(rate)
+        self.sent_fps.append(fps)
+
+    def clear_sent(self) -> None:
+        """Forget the sent log."""
+        e0: list[int] = []
+        self.sent_code = e0
+        e1: list[int] = []
+        self.sent_size = e1
+        e2: list[int] = []
+        self.sent_rate = e2
+        e3: list[int] = []
+        self.sent_fps = e3
+
+    def sent(self, code: int) -> int:
+        """How many log entries have this code."""
+        c = 0
+        for x in self.sent_code:
+            if x == code:
+                c = c + 1
+        return c
+
+    def dual_active(self) -> bool:
+        """The large view's own encoder is starting or running."""
+        return self.dual == VP_DUAL_STARTING or self.dual == VP_DUAL_ON
+
+    def send_large(self, on: bool) -> None:
+        """Internal: log LARGE_ON with its tier, or LARGE_OFF."""
+        if on:
+            cur = self.tiers()
+            d = vp_dual_tier(cur, self.sw_only)
+            self.log(VP_SENT_LARGE_ON, d.max_size, d.bit_rate, d.max_fps)
+        else:
+            self.log(VP_SENT_LARGE_OFF, 0, 0, 0)
+
+    def send_tier(self, kind: int) -> None:
+        """Internal: log SET_TIER with the values of `kind`."""
+        cur = self.tiers()
+        c = vp_tier_for(kind, cur, self.sw_only)
+        self.log(VP_SENT_SET_TIER, c.max_size, c.bit_rate, c.max_fps)
+
+    def update_dual(self, now_ms: int) -> None:
+        """Internal: start or stop the second encoder."""
+        keep_warm = now_ms < self.keep_until_ms
+        want = (self.large_viewers > 0 or keep_warm) and self.fit and self.dual_allowed and self.cap_dual and self.dual != VP_DUAL_NO
+        if want and self.dual == VP_DUAL_OFF:
+            self.dual = VP_DUAL_STARTING
+            self.dual_since_ms = now_ms
+            self.large_gap = True
+            self.send_large(True)
+        elif not want and self.dual_active():
+            self.dual = VP_DUAL_OFF
+            self.send_large(False)
+
+    def wanted(self) -> int:
+        """The tier kind the main stream should have now."""
+        if self.large_viewers > 0 and not self.dual_active():
+            return VP_TIER_FOCUS
+        return VP_TIER_THUMB
+
+    def apply_tier(self, now_ms: int) -> None:
+        """Re-evaluate after any input changed."""
+        self.update_dual(now_ms)
+        want = self.wanted()
+        if self.tier != want:
+            back_from_idle = self.tier == VP_TIER_IDLE
+            self.tier = want
+            self.send_tier(want)
+            if back_from_idle:
+                self.log(VP_SENT_REQUEST_IDR, 0, 0, 0)
+
+    def check_dual_start(self, now_ms: int) -> None:
+        """Call every few seconds: a second encoder that brought no keyframe
+        within 6 s is given up for this connection."""
+        if self.dual == VP_DUAL_STARTING and now_ms - self.dual_since_ms >= VP_DUAL_START_WAIT_MS:
+            self.dual = VP_DUAL_NO
+            self.send_large(False)
+            self.apply_tier(now_ms)
+
+    def publish_large(self, key: bool) -> bool:
+        """A unit of the second encoder arrived; True when it is to be
+        forwarded to the large views. Its first keyframe turns STARTING into
+        ON; units before it are dropped."""
+        if key:
+            self.large_gap = False
+            if self.dual == VP_DUAL_STARTING:
+                self.dual = VP_DUAL_ON
+        elif self.large_gap:
+            return False
+        return True
+
+    def set_tiers(self, t: VpTiers, now_ms: int) -> None:
+        """New tiers for this phone (from VpTierRequests.merged): the second
+        encoder follows its tier at once, the main stream is told when the
+        values of its current kind changed, then the kind is re-evaluated."""
+        old = self.tiers()
+        old_focus = vp_tier_for(VP_TIER_FOCUS, old, self.sw_only)
+        new_focus = vp_tier_for(VP_TIER_FOCUS, t, self.sw_only)
+        old_cur = vp_tier_for(self.tier, old, self.sw_only)
+        new_cur = vp_tier_for(self.tier, t, self.sw_only)
+        self.thumb_size = t.thumb_size
+        self.thumb_rate = t.thumb_rate
+        self.thumb_fps = t.thumb_fps
+        self.focus_size = t.focus_size
+        self.focus_rate = t.focus_rate
+        self.focus_fps = t.focus_fps
+        self.fit = t.fit
+        focus_changed = old_focus.max_size != new_focus.max_size or old_focus.bit_rate != new_focus.bit_rate or old_focus.max_fps != new_focus.max_fps
+        if self.dual_active() and focus_changed:
+            self.send_large(True)
+        cur_changed = old_cur.max_size != new_cur.max_size or old_cur.bit_rate != new_cur.bit_rate or old_cur.max_fps != new_cur.max_fps
+        if cur_changed:
+            self.send_tier(self.tier)
+        self.apply_tier(now_ms)
+
+class VpLargeView:
+    """Which stream a large view shows when the phone may run a second
+    encoder for it (devices.rs:1241-1336).
+
+    Give it every unit of both streams as it arrives:
+      main_unit(now_ms, recently_input, dual_active)
+        VP_LV_DELIVER  show it
+        VP_LV_SKIP     drop it (the view is on, or waits for, the large stream)
+        VP_LV_GAP      the large stream went quiet: the view is back on the
+                       main stream. Request a main-stream keyframe, tell the
+                       decoder there is a gap (wait for a keyframe), then
+                       treat this same unit as delivered.
+      large_unit(key, now_ms)
+        VP_LV_DELIVER        show it
+        VP_LV_SKIP_WANT_KEY  not on the large stream yet and this is not a
+                             keyframe: drop it and request a keyframe from
+                             the second encoder
+    `dual_active` is VpDualDevice.dual_active() at that moment;
+    `recently_input` is True when the user touched the phone within the last
+    1.2 s (the fall-back window is then 200 ms instead of 800 ms)."""
+    is_large: bool
+    fell_back: bool
+    large_at_ms: int
+
+    def __init__(self, now_ms: int) -> None:
+        self.is_large = False
+        self.fell_back = False
+        self.large_at_ms = now_ms
+
+    def waiting(self, dual_active: bool) -> bool:
+        """Main units are withheld: the second encoder is starting or
+        running and the view has not switched to it (nor fallen back)."""
+        return (not self.is_large) and (not self.fell_back) and dual_active
+
+    def idr_target_large(self, dual_active: bool) -> bool:
+        """A keyframe request from this view goes to the second encoder."""
+        return self.is_large or self.waiting(dual_active)
+
+    def main_unit(self, now_ms: int, recently_input: bool, dual_active: bool) -> int:
+        """A unit of the main stream arrived."""
+        if self.is_large:
+            window = VP_LARGE_IDLE_MS
+            if recently_input:
+                window = VP_LARGE_IDLE_BUSY_MS
+            if now_ms - self.large_at_ms < window:
+                return VP_LV_SKIP
+            self.is_large = False
+            self.fell_back = True
+            return VP_LV_GAP
+        if self.waiting(dual_active):
+            return VP_LV_SKIP
+        return VP_LV_DELIVER
+
+    def main_lagged(self, dual_active: bool) -> bool:
+        """The main ring reported a lag; True when the view has to treat it
+        as a gap (it is ignored while the view is not showing main units)."""
+        return not (self.is_large or self.waiting(dual_active))
+
+    def large_unit(self, key: bool, now_ms: int) -> int:
+        """A unit of the second encoder arrived (already passed
+        VpDualDevice.publish_large)."""
+        self.large_at_ms = now_ms
+        if not self.is_large:
+            if not key:
+                return VP_LV_SKIP_WANT_KEY
+            self.is_large = True
+            self.fell_back = False
+        return VP_LV_DELIVER
+
+    def large_lagged(self) -> bool:
+        """The large ring reported a lag; True when it is a gap for the view."""
+        return self.is_large
+
+def vp_recently_input(last_input_ms: int, now_ms: int) -> bool:
+    """True when the last input (at `last_input_ms`, negative = never) is
+    younger than 1.2 s."""
+    if last_input_ms < 0:
+        return False
+    return now_ms - last_input_ms < VP_INTERACT_WINDOW_MS

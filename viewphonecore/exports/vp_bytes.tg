@@ -1,0 +1,4 @@
+# Compatibility entry for vp_bytes.
+from viewphonecore.protocol.vp_bytes import VP_POW32, vp_put_u8, vp_put_u16be, vp_put_u32be, vp_put_i64be, vp_u16be_at, vp_i16be_at, vp_u32be_at
+from viewphonecore.protocol.vp_bytes import vp_i32be_at, vp_i64be_at, vp_append_range, vp_ranges_equal, vp_lists_equal, vp_is_ascii, vp_utf8_len, vp_utf8_append
+from viewphonecore.protocol.vp_bytes import vp_is_cont, vp_utf8_decode_lossy, vp_hex8

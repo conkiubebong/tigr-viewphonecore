@@ -1,0 +1,3 @@
+# Compatibility entry for vp_bands.
+from viewphonecore.media.vp_bands import VP_BANDS_SAMPLES, VP_BANDS_BLACK, VpBands, vp_bands_not_black, vp_bands_black_row, vp_bands_black_col, vp_bands_measure, vp_bands_detect_rgba
+from viewphonecore.media.vp_bands import vp_bands_detect_luma, vp_bands_min

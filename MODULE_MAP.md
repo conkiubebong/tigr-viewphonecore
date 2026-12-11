@@ -1,0 +1,402 @@
+# Module map
+
+Generated from the current .tg source tree for **tigr-viewphonecore**.
+
+- Distribution/import identifiers: `vp_audio, vp_bands, vp_bytes, vp_control, vp_devmsg, vp_fit, vp_geom, vp_gop, vp_h264, vp_keyframe, vp_lane, vp_launch, vp_ring, vp_testkit, vp_tiers, vp_video, vp_watchdog`
+
+## Source ownership
+
+- `viewphonecore/media/vp_audio.tg`
+- `viewphonecore/media/vp_bands.tg`
+- `viewphonecore/protocol/vp_bytes.tg`
+- `viewphonecore/protocol/vp_control.tg`
+- `viewphonecore/protocol/vp_devmsg.tg`
+- `viewphonecore/geometry/vp_fit.tg`
+- `viewphonecore/geometry/vp_geom.tg`
+- `viewphonecore/media/vp_gop.tg`
+- `viewphonecore/media/vp_h264.tg`
+- `viewphonecore/media/vp_keyframe.tg`
+- `viewphonecore/stream/vp_lane.tg`
+- `viewphonecore/protocol/vp_launch.tg`
+- `viewphonecore/stream/vp_ring.tg`
+- `viewphonecore/testing/vp_testkit.tg`
+- `viewphonecore/stream/vp_tiers.tg`
+- `viewphonecore/media/vp_video.tg`
+- `viewphonecore/stream/vp_watchdog.tg`
+
+- `viewphonecore/__init__.tg`
+- `viewphonecore/exports/vp_bytes.tg`
+- `viewphonecore/exports/vp_control.tg`
+- `viewphonecore/exports/vp_devmsg.tg`
+- `viewphonecore/exports/vp_launch.tg`
+- `viewphonecore/exports/vp_audio.tg`
+- `viewphonecore/exports/vp_bands.tg`
+- `viewphonecore/exports/vp_gop.tg`
+- `viewphonecore/exports/vp_h264.tg`
+- `viewphonecore/exports/vp_keyframe.tg`
+- `viewphonecore/exports/vp_video.tg`
+- `viewphonecore/exports/vp_lane.tg`
+- `viewphonecore/exports/vp_ring.tg`
+- `viewphonecore/exports/vp_tiers.tg`
+- `viewphonecore/exports/vp_watchdog.tg`
+- `viewphonecore/exports/vp_fit.tg`
+- `viewphonecore/exports/vp_geom.tg`
+- `viewphonecore/exports/vp_testkit.tg`
+
+## Public API
+
+- `viewphonecore/media/vp_audio.tg` — `clear_packets(self)`
+- `viewphonecore/media/vp_audio.tg` — `count(self)`
+- `viewphonecore/media/vp_audio.tg` — `expect_header(self)`
+- `viewphonecore/media/vp_audio.tg` — `feed(self, chunk: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_audio.tg` — `on_payload(self)`
+- `viewphonecore/media/vp_audio.tg` — `vp_aud_put_codec(out: list[int], codec: int)`
+- `viewphonecore/media/vp_audio.tg` — `vp_aud_put_packet(out: list[int], pts_us: int, config: bool, data: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_audio.tg` — `vp_audio_backlog_drop(queued_bytes: int)`
+- `viewphonecore/media/vp_audio.tg` — `vp_audio_backlog_limit()`
+- `viewphonecore/media/vp_bands.tg` — `visible_h(self)`
+- `viewphonecore/media/vp_bands.tg` — `visible_w(self)`
+- `viewphonecore/media/vp_bands.tg` — `vp_bands_black_col(d: list[int], luma: bool, stride: int, w: int, h: int, x: int, black: int)`
+- `viewphonecore/media/vp_bands.tg` — `vp_bands_black_row(d: list[int], luma: bool, stride: int, w: int, y: int, black: int)`
+- `viewphonecore/media/vp_bands.tg` — `vp_bands_detect_luma(y: list[int], stride: int, w: int, h: int, full_range: bool)`
+- `viewphonecore/media/vp_bands.tg` — `vp_bands_detect_rgba(rgba: list[int], w: int, h: int)`
+- `viewphonecore/media/vp_bands.tg` — `vp_bands_measure(d: list[int], luma: bool, stride: int, w: int, h: int, black: int)`
+- `viewphonecore/media/vp_bands.tg` — `vp_bands_min(a: VpBands, b: VpBands)`
+- `viewphonecore/media/vp_bands.tg` — `vp_bands_not_black(d: list[int], luma: bool, stride: int, w: int, x: int, y: int, black: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_append_range(out: list[int], src: list[int], start: int, end: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_hex8(v: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_i16be_at(d: list[int], i: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_i32be_at(d: list[int], i: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_i64be_at(d: list[int], i: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_is_ascii(s: str)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_is_cont(d: list[int], i: int, end: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_lists_equal(a: list[int], b: list[int])`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_put_i64be(out: list[int], v: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_put_u16be(out: list[int], v: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_put_u32be(out: list[int], v: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_put_u8(out: list[int], v: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_ranges_equal(a: list[int], a_start: int, b: list[int], b_start: int, n: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_u16be_at(d: list[int], i: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_u32be_at(d: list[int], i: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_utf8_append(out: list[int], s: str)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_utf8_decode_lossy(d: list[int], start: int, end: int)`
+- `viewphonecore/protocol/vp_bytes.tg` — `vp_utf8_len(s: str)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_clamp01(v: float)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_back_or_screen_on(out: list[int], action: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_change_video_settings(out: list[int], max_size: int, bit_rate: int, max_fps: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_clipboard_fits(text: str)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_collapse_panels(out: list[int])`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_expand_notifications(out: list[int])`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_expand_settings(out: list[int])`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_get_clipboard(out: list[int], copy_key: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_has_move_pointer(msg: list[int], start: int, end: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_is_move(msg: list[int], start: int, end: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_is_release(msg: list[int], start: int, end: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_keycode(out: list[int], action: int, keycode: int, repeat: int, meta_state: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_message_len(buf: list[int], start: int, end: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_panel(out: list[int], which: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_parse(buf: list[int], start: int, end: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_pointer_at(msg: list[int], start: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_press(out: list[int], keycode: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_request_sync_frame(out: list[int])`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_reset_video(out: list[int])`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_scroll(out: list[int], x: int, y: int, frame_w: int, frame_h: int, hscroll: float, vscroll: float, buttons: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_set_bitrate(out: list[int], bit_rate: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_set_clipboard(out: list[int], sequence: int, paste: bool, text: str)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_set_display_power(out: list[int], on: bool)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_text_or_clipboard(out: list[int], text: str)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_text(out: list[int], text: str)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_touch_norm(out: list[int], action: int, pointer_id: int, xn: float, yn: float, session_w: int, session_h: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_ctl_touch(out: list[int], action: int, pointer_id: int, x: int, y: int, frame_w: int, frame_h: int, pressure: int, action_button: int, buttons: int)`
+- `viewphonecore/protocol/vp_control.tg` — `vp_i16_fixed_point(v: float)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `clear_messages(self)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `count(self)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `emit(self, t: int, value: int, with_bytes: bool)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `expect(self, state: int, need: int)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `failed(self)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `feed(self, chunk: list[int], start: int, end: int)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `step(self)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `text(self, i: int)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `vp_control_locked(last_busy_ms: int, now_ms: int)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `vp_dev_put_ack(out: list[int], sequence: int)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `vp_dev_put_clipboard(out: list[int], text: str)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `vp_dev_put_control_lock(out: list[int], busy: bool)`
+- `viewphonecore/protocol/vp_devmsg.tg` — `vp_dev_put_uhid_output(out: list[int], uhid_id: int, data: list[int], start: int, end: int)`
+- `viewphonecore/geometry/vp_fit.tg` — `tick(self, now_ms: int, on: bool, focus_size: int, focus_rate: int, focus_fps: int, quality_idx: int, small_fps_idx: int, ratio: float)`
+- `viewphonecore/geometry/vp_fit.tg` — `vp_default_ratio()`
+- `viewphonecore/geometry/vp_fit.tg` — `vp_dpr(pixels_per_point: float)`
+- `viewphonecore/geometry/vp_fit.tg` — `vp_fit_bitrate(long_px: int, ratio: float, fps: int, bpp: float, floor: int, chosen: int)`
+- `viewphonecore/geometry/vp_fit.tg` — `vp_phys(long_points: float, pixels_per_point: float)`
+- `viewphonecore/geometry/vp_fit.tg` — `vp_quality_res_scale(q: int)`
+- `viewphonecore/geometry/vp_fit.tg` — `vp_round_pos(x: float)`
+- `viewphonecore/geometry/vp_fit.tg` — `vp_screen_ratio(res_enabled: bool, w: int, h: int)`
+- `viewphonecore/geometry/vp_fit.tg` — `vp_stream_step(px: int, max_px: int)`
+- `viewphonecore/geometry/vp_fit.tg` — `vp_thumb_spec(quality_idx: int, small_fps_idx: int, base_long: int, ratio: float)`
+- `viewphonecore/geometry/vp_fit.tg` — `vp_tile_bpp(q: int)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_device_to_frame(x: int, y: int, session_w: int, session_h: int)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_device_to_window(x: int, y: int, rect_x: float, rect_y: float, rect_w: float, rect_h: float, rot: int, band_l: float, band_r: float, band_t: float, band_b: float, session_w: int, session_h: int)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_disp_aspect(rot: int, pict_aspect: float)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_frame_to_device(xn: float, yn: float, session_w: int, session_h: int)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_frame_to_window(xn: float, yn: float, rect_x: float, rect_y: float, rect_w: float, rect_h: float, rot: int, band_l: float, band_r: float, band_t: float, band_b: float)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_pict_aspect(frame_aspect: float, visible_w: float, visible_h: float)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_picture_size(disp_aspect: float, long_px: float)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_rotate(gx: float, gy: float, rot: int)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_shape_rot(tile_rot: int, pict_aspect: float)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_span(v: float)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_unrotate(fx: float, fy: float, rot: int)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_window_to_device(px: float, py: float, rect_x: float, rect_y: float, rect_w: float, rect_h: float, rot: int, band_l: float, band_r: float, band_t: float, band_b: float, session_w: int, session_h: int)`
+- `viewphonecore/geometry/vp_geom.tg` — `vp_window_to_frame(px: float, py: float, rect_x: float, rect_y: float, rect_w: float, rect_h: float, rot: int, band_l: float, band_r: float, band_t: float, band_b: float)`
+- `viewphonecore/media/vp_gop.tg` — `clear(self)`
+- `viewphonecore/media/vp_gop.tg` — `copy(self, i: int, out: list[int])`
+- `viewphonecore/media/vp_gop.tg` — `count(self)`
+- `viewphonecore/media/vp_gop.tg` — `mark_gap(self)`
+- `viewphonecore/media/vp_gop.tg` — `publish(self, key: bool, pts: int, gen: int, data: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_gop.tg` — `tail_gen(self)`
+- `viewphonecore/media/vp_gop.tg` — `tail_pts(self)`
+- `viewphonecore/media/vp_gop.tg` — `usable_for_resync(self)`
+- `viewphonecore/media/vp_h264.tg` — `add(self, begin: int, end: int, key: bool)`
+- `viewphonecore/media/vp_h264.tg` — `add(self, sc: int, payload: int, end: int, header: int)`
+- `viewphonecore/media/vp_h264.tg` — `bit(self)`
+- `viewphonecore/media/vp_h264.tg` — `bits_left(self)`
+- `viewphonecore/media/vp_h264.tg` — `close_last(self, end: int)`
+- `viewphonecore/media/vp_h264.tg` — `count_type(self, t: int)`
+- `viewphonecore/media/vp_h264.tg` — `count(self)`
+- `viewphonecore/media/vp_h264.tg` — `find_type(self, t: int, first: int)`
+- `viewphonecore/media/vp_h264.tg` — `keys(self)`
+- `viewphonecore/media/vp_h264.tg` — `load(self, d: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_h264.tg` — `more_rbsp_data(self)`
+- `viewphonecore/media/vp_h264.tg` — `se(self)`
+- `viewphonecore/media/vp_h264.tg` — `u(self, n: int)`
+- `viewphonecore/media/vp_h264.tg` — `ue(self)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_find_start(d: list[int], pos: int, end: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_fps_x1000(s: VpSps)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_has_type(d: list[int], start: int, end: int, t: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_index(d: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_is_high_family(profile_idc: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_is_key(d: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_level_name(profile_idc: int, constraint_flags: int, level_idc: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_parse_pps(d: list[int], nal_start: int, nal_end: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_parse_slice_header(d: list[int], nal_start: int, nal_end: int, sps: VpSps, pps: VpPps)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_parse_sps(d: list[int], nal_start: int, nal_end: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_parse_vui(b: VpBits, s: VpSps)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_profile_name(profile_idc: int, constraint_flags: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_rbsp(d: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_skip_hrd(b: VpBits)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_skip_scaling_list(b: VpBits, size: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_slice_info(d: list[int], nal_start: int, nal_end: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_split_aus(d: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_h264.tg` — `vp_h264_start_begin(d: list[int], start: int, at: int)`
+- `viewphonecore/media/vp_keyframe.tg` — `allow(self, now_ms: int)`
+- `viewphonecore/media/vp_keyframe.tg` — `drain(self, now_ms: int, out: list[int])`
+- `viewphonecore/media/vp_keyframe.tg` — `enqueue(self, ident: int)`
+- `viewphonecore/media/vp_keyframe.tg` — `mark_sent(self, now_ms: int)`
+- `viewphonecore/media/vp_keyframe.tg` — `note_key(self)`
+- `viewphonecore/media/vp_keyframe.tg` — `request(self, now_ms: int, frames: int)`
+- `viewphonecore/media/vp_keyframe.tg` — `vp_au_header_flags(d: list[int], start: int)`
+- `viewphonecore/media/vp_keyframe.tg` — `vp_au_header_generation(d: list[int], start: int)`
+- `viewphonecore/media/vp_keyframe.tg` — `vp_au_header_ok(d: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_keyframe.tg` — `vp_au_header_pts(d: list[int], start: int)`
+- `viewphonecore/media/vp_keyframe.tg` — `vp_au_header_put(out: list[int], flags: int, generation: int, pts_us: int)`
+- `viewphonecore/media/vp_keyframe.tg` — `waiting(self)`
+- `viewphonecore/stream/vp_lane.tg` — `add(self, msg: list[int], start: int, end: int)`
+- `viewphonecore/stream/vp_lane.tg` — `append_entry(self, kind: int, is_mv: bool, ptr: int, msg: list[int], start: int, end: int, ident: int)`
+- `viewphonecore/stream/vp_lane.tg` — `compact(self)`
+- `viewphonecore/stream/vp_lane.tg` — `copy(self, i: int, out: list[int])`
+- `viewphonecore/stream/vp_lane.tg` — `count(self)`
+- `viewphonecore/stream/vp_lane.tg` — `has_pointer(self, i: int)`
+- `viewphonecore/stream/vp_lane.tg` — `is_move(self, i: int)`
+- `viewphonecore/stream/vp_lane.tg` — `length(self)`
+- `viewphonecore/stream/vp_lane.tg` — `make_room(self)`
+- `viewphonecore/stream/vp_lane.tg` — `moves_waiting(self)`
+- `viewphonecore/stream/vp_lane.tg` — `pointer(self, i: int)`
+- `viewphonecore/stream/vp_lane.tg` — `pop(self, out: list[int])`
+- `viewphonecore/stream/vp_lane.tg` — `push_input(self, msg: list[int], start: int, end: int)`
+- `viewphonecore/stream/vp_lane.tg` — `push_ping(self)`
+- `viewphonecore/stream/vp_lane.tg` — `vp_stream_admit(queued: int, is_move: bool)`
+- `viewphonecore/stream/vp_lane.tg` — `vp_write_retry_delay(attempt: int, timed_out: bool)`
+- `viewphonecore/stream/vp_lane.tg` — `vp_writer_take(q: VpMsgList, first: int, out: VpMsgList)`
+- `viewphonecore/protocol/vp_launch.tg` — `next_socket(self)`
+- `viewphonecore/protocol/vp_launch.tg` — `on_failure(self, now_ms: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_codec_options(iframe_s: int, masked: bool)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_connect_deadline(start_ms: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_first_token(s: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_iframe_interval(kind: int, serial: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_is_hex_digit(ch: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_is_space(ch: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_launch_args(kind: int, serial: str, max_size: int, bit_rate: int, max_fps: int, encoder: str, masked: bool)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_launch_command(classpath: str, args: str, version: str, scid: int, pc_id: str, masked: bool)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_launch_flags(kind: int, masked: bool)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_launch_masked_codes(which: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_launch_piece(which: int, masked: bool)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_launch_text_masked(which: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_launch_text(which: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_localabstract_service(name: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_obf_key(i: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_obf_mask(text: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_obf_unmask(codes: list[int])`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_pc_id_new(r: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_pc_id_valid(s: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_pkill_command(pattern: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_scid_from_random(r: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_sh_quote(s: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_socket_count(kind: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_socket_name(scid: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_stale_pattern(prev_scid: int, kind: int, skip_broad_cleanup: bool, pc_id: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_str_has(s: str, ch: str)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_transport_id_service(transport_id: int)`
+- `viewphonecore/protocol/vp_launch.tg` — `vp_transport_service(serial: str)`
+- `viewphonecore/stream/vp_ring.tg` — `backlog(self, cur: VpRingCursor)`
+- `viewphonecore/stream/vp_ring.tg` — `copy(self, seq: int, out: list[int])`
+- `viewphonecore/stream/vp_ring.tg` — `gen_of(self, seq: int)`
+- `viewphonecore/stream/vp_ring.tg` — `held(self)`
+- `viewphonecore/stream/vp_ring.tg` — `key_of(self, seq: int)`
+- `viewphonecore/stream/vp_ring.tg` — `oldest_seq(self)`
+- `viewphonecore/stream/vp_ring.tg` — `on_decoder_freed(self)`
+- `viewphonecore/stream/vp_ring.tg` — `on_gop_replay(self, tail_gen: int, tail_pts: int)`
+- `viewphonecore/stream/vp_ring.tg` — `on_lagged(self)`
+- `viewphonecore/stream/vp_ring.tg` — `on_resync_failed(self)`
+- `viewphonecore/stream/vp_ring.tg` — `on_unit(self, key: bool, pts: int, gen: int)`
+- `viewphonecore/stream/vp_ring.tg` — `pts_of(self, seq: int)`
+- `viewphonecore/stream/vp_ring.tg` — `publish(self, key: bool, pts: int, gen: int, data: list[int], start: int, end: int)`
+- `viewphonecore/stream/vp_ring.tg` — `recv(self, cur: VpRingCursor)`
+- `viewphonecore/stream/vp_ring.tg` — `size_of(self, seq: int)`
+- `viewphonecore/stream/vp_ring.tg` — `subscribe(self)`
+- `viewphonecore/testing/vp_testkit.tg` — `eq_bool(self, check: str, got: bool, want: bool)`
+- `viewphonecore/testing/vp_testkit.tg` — `eq_hex(self, check: str, got: list[int], want_hex: str)`
+- `viewphonecore/testing/vp_testkit.tg` — `eq_int(self, check: str, got: int, want: int)`
+- `viewphonecore/testing/vp_testkit.tg` — `eq_str(self, check: str, got: str, want: str)`
+- `viewphonecore/testing/vp_testkit.tg` — `finish(self)`
+- `viewphonecore/testing/vp_testkit.tg` — `near(self, check: str, got: float, want: float, tol: float)`
+- `viewphonecore/testing/vp_testkit.tg` — `ok(self, check: str, cond: bool)`
+- `viewphonecore/testing/vp_testkit.tg` — `skip(self, what: str)`
+- `viewphonecore/stream/vp_tiers.tg` — `apply_tier(self, now_ms: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `check_dual_start(self, now_ms: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `clear_sent(self)`
+- `viewphonecore/stream/vp_tiers.tg` — `count(self)`
+- `viewphonecore/stream/vp_tiers.tg` — `drop(self, viewer: str)`
+- `viewphonecore/stream/vp_tiers.tg` — `dual_active(self)`
+- `viewphonecore/stream/vp_tiers.tg` — `expire(self, now_ms: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `find(self, viewer: str)`
+- `viewphonecore/stream/vp_tiers.tg` — `first_frame_due(self, frames: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `idr_target_large(self, dual_active: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `keep_only(self, keep: list[bool])`
+- `viewphonecore/stream/vp_tiers.tg` — `large_lagged(self)`
+- `viewphonecore/stream/vp_tiers.tg` — `large_unit(self, key: bool, now_ms: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `log(self, code: int, size: int, rate: int, fps: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `main_lagged(self, dual_active: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `main_unit(self, now_ms: int, recently_input: bool, dual_active: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `merge(self, max_size: int, bit_rate: int, max_fps: int, soft_bitrate: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `merged(self)`
+- `viewphonecore/stream/vp_tiers.tg` — `publish_large(self, key: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `request(self, viewer: str, wanted: VpTiers, now_ms: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `reset_tiers(self, fit: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `send_large(self, on: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `send_tier(self, kind: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `sent(self, code: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `set_tiers(self, t: VpTiers, now_ms: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `set(self, max_size: int, bit_rate: int, max_fps: int, soft_bitrate: bool, frames: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `tiers(self)`
+- `viewphonecore/stream/vp_tiers.tg` — `update_dual(self, now_ms: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `vp_clamp_int(v: int, lo: int, hi: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `vp_dual_tier(t: VpTiers, sw_only: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `vp_recently_input(last_input_ms: int, now_ms: int)`
+- `viewphonecore/stream/vp_tiers.tg` — `vp_tier_for(kind: int, t: VpTiers, sw_only: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `vp_tiers_clamp(t: VpTiers)`
+- `viewphonecore/stream/vp_tiers.tg` — `vp_tiers_equal(a: VpTiers, b: VpTiers)`
+- `viewphonecore/stream/vp_tiers.tg` — `vp_tiers_make(thumb_size: int, thumb_rate: int, thumb_fps: int, focus_size: int, focus_rate: int, focus_fps: int, fit: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `waiting(self, dual_active: bool)`
+- `viewphonecore/stream/vp_tiers.tg` — `wanted(self)`
+- `viewphonecore/media/vp_video.tg` — `clear_events(self)`
+- `viewphonecore/media/vp_video.tg` — `copy_event_bytes(self, i: int, out: list[int])`
+- `viewphonecore/media/vp_video.tg` — `count(self)`
+- `viewphonecore/media/vp_video.tg` — `expect_header(self, now_ms: int)`
+- `viewphonecore/media/vp_video.tg` — `fail(self, text: str)`
+- `viewphonecore/media/vp_video.tg` — `failed(self)`
+- `viewphonecore/media/vp_video.tg` — `feed(self, chunk: list[int], start: int, end: int, now_ms: int)`
+- `viewphonecore/media/vp_video.tg` — `next_generation(self)`
+- `viewphonecore/media/vp_video.tg` — `on_codec(self, now_ms: int)`
+- `viewphonecore/media/vp_video.tg` — `on_header(self, now_ms: int)`
+- `viewphonecore/media/vp_video.tg` — `on_payload(self, now_ms: int)`
+- `viewphonecore/media/vp_video.tg` — `poll_timeout(self, now_ms: int)`
+- `viewphonecore/media/vp_video.tg` — `push_event(self, kind: int, key: bool, pts: int, gen: int, w: int, h: int, a: int, off: int, n: int)`
+- `viewphonecore/media/vp_video.tg` — `take_key_seen(self)`
+- `viewphonecore/media/vp_video.tg` — `vp_vid_put_codec(out: list[int])`
+- `viewphonecore/media/vp_video.tg` — `vp_vid_put_config(out: list[int], data: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_video.tg` — `vp_vid_put_heartbeat(out: list[int])`
+- `viewphonecore/media/vp_video.tg` — `vp_vid_put_media(out: list[int], pts_us: int, key: bool, data: list[int], start: int, end: int)`
+- `viewphonecore/media/vp_video.tg` — `vp_vid_put_session(out: list[int], width: int, height: int, client_resize: bool)`
+- `viewphonecore/stream/vp_watchdog.tg` — `clear_marks(self)`
+- `viewphonecore/stream/vp_watchdog.tg` — `on_run_end(self, got_frames: bool, load_error: bool, jitter: int)`
+- `viewphonecore/stream/vp_watchdog.tg` — `tick(self, now_ms: int, frames: int, requester: VpSyncRequester, global_gate: VpMinGap, budget: VpMinGap)`
+- `viewphonecore/stream/vp_watchdog.tg` — `vp_ascii_lower(s: str)`
+- `viewphonecore/stream/vp_watchdog.tg` — `vp_is_load_error(text: str)`
+- `viewphonecore/stream/vp_watchdog.tg` — `vp_text_contains(hay: str, needle: str)`
+
+## Package entry points
+
+- `viewphonecore` → `viewphonecore/__init__.tg`
+- `vp_bytes` → `viewphonecore/exports/vp_bytes.tg`
+- `vp_control` → `viewphonecore/exports/vp_control.tg`
+- `vp_devmsg` → `viewphonecore/exports/vp_devmsg.tg`
+- `vp_launch` → `viewphonecore/exports/vp_launch.tg`
+- `vp_audio` → `viewphonecore/exports/vp_audio.tg`
+- `vp_bands` → `viewphonecore/exports/vp_bands.tg`
+- `vp_gop` → `viewphonecore/exports/vp_gop.tg`
+- `vp_h264` → `viewphonecore/exports/vp_h264.tg`
+- `vp_keyframe` → `viewphonecore/exports/vp_keyframe.tg`
+- `vp_video` → `viewphonecore/exports/vp_video.tg`
+- `vp_lane` → `viewphonecore/exports/vp_lane.tg`
+- `vp_ring` → `viewphonecore/exports/vp_ring.tg`
+- `vp_tiers` → `viewphonecore/exports/vp_tiers.tg`
+- `vp_watchdog` → `viewphonecore/exports/vp_watchdog.tg`
+- `vp_fit` → `viewphonecore/exports/vp_fit.tg`
+- `vp_geom` → `viewphonecore/exports/vp_geom.tg`
+- `vp_testkit` → `viewphonecore/exports/vp_testkit.tg`
+
+## Dependencies
+
+- `viewphonecore/media/vp_audio.tg` → `vp_bytes`
+- `viewphonecore/protocol/vp_control.tg` → `vp_bytes`
+- `viewphonecore/protocol/vp_devmsg.tg` → `vp_bytes`
+- `viewphonecore/geometry/vp_geom.tg` → `vp_control`
+- `viewphonecore/media/vp_gop.tg` → `vp_bytes`
+- `viewphonecore/media/vp_keyframe.tg` → `vp_bytes`
+- `viewphonecore/stream/vp_lane.tg` → `vp_bytes`
+- `viewphonecore/stream/vp_lane.tg` → `vp_control`
+- `viewphonecore/protocol/vp_launch.tg` → `vp_bytes`
+- `viewphonecore/stream/vp_ring.tg` → `vp_bytes`
+- `viewphonecore/testing/vp_testkit.tg` → `hexcodec`
+- `viewphonecore/media/vp_video.tg` → `vp_bytes`
+- `viewphonecore/stream/vp_watchdog.tg` → `vp_keyframe`
+- `viewphonecore/exports/vp_bytes.tg` → `viewphonecore.protocol.vp_bytes`
+- `viewphonecore/exports/vp_control.tg` → `vp_bytes`
+- `viewphonecore/exports/vp_control.tg` → `viewphonecore.protocol.vp_control`
+- `viewphonecore/exports/vp_devmsg.tg` → `vp_bytes`
+- `viewphonecore/exports/vp_devmsg.tg` → `viewphonecore.protocol.vp_devmsg`
+- `viewphonecore/exports/vp_launch.tg` → `vp_bytes`
+- `viewphonecore/exports/vp_launch.tg` → `viewphonecore.protocol.vp_launch`
+- `viewphonecore/exports/vp_audio.tg` → `vp_bytes`
+- `viewphonecore/exports/vp_audio.tg` → `viewphonecore.media.vp_audio`
+- `viewphonecore/exports/vp_bands.tg` → `viewphonecore.media.vp_bands`
+- `viewphonecore/exports/vp_gop.tg` → `vp_bytes`
+- `viewphonecore/exports/vp_gop.tg` → `viewphonecore.media.vp_gop`
+- `viewphonecore/exports/vp_h264.tg` → `viewphonecore.media.vp_h264`
+- `viewphonecore/exports/vp_keyframe.tg` → `vp_bytes`
+- `viewphonecore/exports/vp_keyframe.tg` → `viewphonecore.media.vp_keyframe`
+- `viewphonecore/exports/vp_video.tg` → `vp_bytes`
+- `viewphonecore/exports/vp_video.tg` → `viewphonecore.media.vp_video`
+- `viewphonecore/exports/vp_lane.tg` → `vp_bytes`
+- `viewphonecore/exports/vp_lane.tg` → `vp_control`
+- `viewphonecore/exports/vp_lane.tg` → `viewphonecore.stream.vp_lane`
+- `viewphonecore/exports/vp_ring.tg` → `vp_bytes`
+- `viewphonecore/exports/vp_ring.tg` → `viewphonecore.stream.vp_ring`
+- `viewphonecore/exports/vp_tiers.tg` → `viewphonecore.stream.vp_tiers`
+- `viewphonecore/exports/vp_watchdog.tg` → `vp_keyframe`
+- `viewphonecore/exports/vp_watchdog.tg` → `viewphonecore.stream.vp_watchdog`
+- `viewphonecore/exports/vp_fit.tg` → `viewphonecore.geometry.vp_fit`
+- `viewphonecore/exports/vp_geom.tg` → `vp_control`
+- `viewphonecore/exports/vp_geom.tg` → `viewphonecore.geometry.vp_geom`
+- `viewphonecore/exports/vp_testkit.tg` → `hexcodec`
+- `viewphonecore/exports/vp_testkit.tg` → `viewphonecore.testing.vp_testkit`
+- `viewphonecore/__init__.tg` → `viewphonecore.protocol.vp_control`
+- `viewphonecore/__init__.tg` → `viewphonecore.media.vp_video`

@@ -1,0 +1,406 @@
+# tigr-viewphone-core / vp_video.tg
+#
+# Video socket, phone -> PC (study section 2.3): an incremental demultiplexer
+# that is fed arbitrary byte chunks and produces events, plus writers for the
+# same framing (used by the tests and by a synthetic source that pumps a
+# recorded stream).
+#
+# Wire format, all big-endian:
+#
+#   once     : u32 codec id                 must be 0x68323634 ("h264")
+#   repeated : 12-byte header
+#     session  : u32 flags (bit 31 set, bit 0 = caused by a client resize)
+#                | u32 width | u32 height                      no payload
+#     heartbeat: u64 = 1<<60 | u32 0                           no payload
+#     config   : u64 = 1<<62 | u32 size | SPS/PPS (Annex-B)
+#     media    : u64 = pts_us | (1<<61 if key) | u32 size | one access unit
+#
+# The header is read as two u32 halves (`hi`, `lo`) and one u32 (`size`), so
+# no value ever needs bit 63 of a 64-bit integer:
+#   session   <=> hi bit 31     heartbeat <=> hi bit 28
+#   config    <=> hi bit 30     key       <=> hi bit 29
+#   pts_us    = (hi & 0x1fffffff) << 32 | lo
+# (the app's pts mask is 61 bits wide and so overlaps the heartbeat bit; as the
+# heartbeat test comes first, a real pts is always below 2^60)
+# The checks are made in the order the app makes them: heartbeat, session,
+# then the size limit, then config, then media (app/core/src/local.rs:2412-2460).
+#
+# Receiver rules reproduced here (local.rs:2359-2489):
+#   * a session forgets the stored SPS/PPS, waits for a keyframe and takes a
+#     new generation number;
+#   * a config packet replaces the stored SPS/PPS and is not forwarded;
+#   * media before the first keyframe (or after a session) is dropped, but
+#     still counted as a frame;
+#   * a keyframe is forwarded as stored SPS/PPS + payload, one unit;
+#   * a payload larger than 8 MiB, or any other codec id, is an error;
+#   * the app allows 20 s for the codec id, for each header and for the rest
+#     of each payload. `poll_timeout` reports that with a clock the caller
+#     injects; this module never reads a real clock.
+#
+# Not reproduced: the "publish gate" of the app's two-process start-up race
+# (local.rs:2360-2411); see README "Left out".
+
+from vp_bytes import vp_put_u32be, vp_u32be_at, vp_append_range
+
+VP_CODEC_H264: int = 0x68323634
+VP_VIDEO_HEADER_LEN: int = 12
+# Largest payload the app accepts (app/protocol/src/lib.rs:16).
+VP_MAX_AU: int = 8388608
+# Read deadline (local.rs:1443).
+VP_VIDEO_SILENCE_MS: int = 20000
+
+VP_PTS_HI_MASK: int = 0x1fffffff
+VP_HI_SESSION: int = 0x80000000
+VP_HI_CONFIG: int = 0x40000000
+VP_HI_KEY: int = 0x20000000
+VP_HI_HEARTBEAT: int = 0x10000000
+# Bit 31 of a generation number marks the large view's own encoder.
+VP_GEN_LARGE: int = 0x80000000
+
+# Event kinds.
+VP_VEV_CODEC: int = 1
+VP_VEV_SESSION: int = 2
+VP_VEV_CONFIG: int = 3
+VP_VEV_UNIT: int = 4
+VP_VEV_HEARTBEAT: int = 5
+VP_VEV_SKIPPED: int = 6
+VP_VEV_ERROR: int = 7
+
+# Demultiplexer states.
+VP_VST_CODEC: int = 0
+VP_VST_HEADER: int = 1
+VP_VST_PAYLOAD: int = 2
+VP_VST_FAILED: int = 3
+
+class VpVideoDemux:
+    """Incremental reader of one video socket.
+
+    Feed it with `feed(chunk, start, end, now_ms)`; read the events that call
+    produced with `count()` and the `ev_*` accessors; call `clear_events()`
+    before the next feed if the events were consumed (events accumulate
+    otherwise). The result does not depend on how the stream is cut into
+    chunks.
+
+    Events (kind / fields that are set):
+      VP_VEV_CODEC      a = codec id
+      VP_VEV_SESSION    w, h, a = low flag bits (bit 0: client resize), gen = new generation
+      VP_VEV_CONFIG     bytes = SPS/PPS as received (stored, not for consumers)
+      VP_VEV_UNIT       key, pts, gen, bytes = access unit to forward;
+                        a = 1 when the stored SPS/PPS was prepended
+      VP_VEV_HEARTBEAT  (none)
+      VP_VEV_SKIPPED    key = False, pts, a = payload size (delta dropped while
+                        waiting for a keyframe)
+      VP_VEV_ERROR      text in `error`; the demultiplexer stays failed
+
+    Generation numbers follow the app (devices.rs:510-516): the counter is
+    owned by the device and survives reconnects, so pass the previous
+    demultiplexer's `gen_counter` to the next one. The first value handed out
+    is `gen_counter` itself (1 for a new device)."""
+    state: int
+    large: bool
+    acc: list[int]
+    need: int
+    hdr_hi: int
+    hdr_lo: int
+    config: list[int]
+    need_key: bool
+    key_seen: bool
+    generation: int
+    gen_counter: int
+    width: int
+    height: int
+    frames: int
+    keys: int
+    configs: int
+    heartbeats: int
+    sessions: int
+    skipped: int
+    payload_bytes: int
+    wait_since_ms: int
+    error: str
+    ev_kind: list[int]
+    ev_key: list[bool]
+    ev_pts: list[int]
+    ev_gen: list[int]
+    ev_w: list[int]
+    ev_h: list[int]
+    ev_a: list[int]
+    ev_off: list[int]
+    ev_len: list[int]
+    ev_bytes: list[int]
+
+    def __init__(self, large: bool, gen_counter: int, start_ms: int) -> None:
+        self.state = 0
+        self.large = large
+        self.acc = []
+        self.need = 4
+        self.hdr_hi = 0
+        self.hdr_lo = 0
+        self.config = []
+        self.need_key = True
+        self.key_seen = False
+        self.generation = 0
+        self.gen_counter = gen_counter
+        self.width = 0
+        self.height = 0
+        self.frames = 0
+        self.keys = 0
+        self.configs = 0
+        self.heartbeats = 0
+        self.sessions = 0
+        self.skipped = 0
+        self.payload_bytes = 0
+        self.wait_since_ms = start_ms
+        self.error = ""
+        self.ev_kind = []
+        self.ev_key = []
+        self.ev_pts = []
+        self.ev_gen = []
+        self.ev_w = []
+        self.ev_h = []
+        self.ev_a = []
+        self.ev_off = []
+        self.ev_len = []
+        self.ev_bytes = []
+
+    # --- events -------------------------------------------------------------
+
+    def count(self) -> int:
+        """Number of events waiting."""
+        return len(self.ev_kind)
+
+    def clear_events(self) -> None:
+        """Forget the events (and their bytes) read so far."""
+        e0: list[int] = []
+        self.ev_kind = e0
+        e1: list[bool] = []
+        self.ev_key = e1
+        e2: list[int] = []
+        self.ev_pts = e2
+        e3: list[int] = []
+        self.ev_gen = e3
+        e4: list[int] = []
+        self.ev_w = e4
+        e5: list[int] = []
+        self.ev_h = e5
+        e6: list[int] = []
+        self.ev_a = e6
+        e7: list[int] = []
+        self.ev_off = e7
+        e8: list[int] = []
+        self.ev_len = e8
+        e9: list[int] = []
+        self.ev_bytes = e9
+
+    def push_event(self, kind: int, key: bool, pts: int, gen: int, w: int, h: int, a: int, off: int, n: int) -> None:
+        """Internal: append one event record."""
+        self.ev_kind.append(kind)
+        self.ev_key.append(key)
+        self.ev_pts.append(pts)
+        self.ev_gen.append(gen)
+        self.ev_w.append(w)
+        self.ev_h.append(h)
+        self.ev_a.append(a)
+        self.ev_off.append(off)
+        self.ev_len.append(n)
+
+    def copy_event_bytes(self, i: int, out: list[int]) -> None:
+        """Append the bytes of event `i` to `out`."""
+        vp_append_range(out, self.ev_bytes, self.ev_off[i], self.ev_off[i] + self.ev_len[i])
+
+    def failed(self) -> bool:
+        """True after an error event; further input is ignored."""
+        return self.state == VP_VST_FAILED
+
+    def take_key_seen(self) -> bool:
+        """True when a keyframe arrived since the last call (the app's
+        `key_seen.swap(false)`, local.rs:2027)."""
+        v = self.key_seen
+        self.key_seen = False
+        return v
+
+    # --- generation ----------------------------------------------------------
+
+    def next_generation(self) -> int:
+        """Internal: take the next generation number (devices.rs:510-516)."""
+        g = self.gen_counter & 0x7fffffff
+        self.gen_counter = self.gen_counter + 1
+        if self.large:
+            g = g | VP_GEN_LARGE
+        return g
+
+    # --- time ----------------------------------------------------------------
+
+    def poll_timeout(self, now_ms: int) -> int:
+        """0 while the peer is within its read deadline. Otherwise the state
+        that timed out + 1 (1 codec id, 2 header, 3 rest of a payload): the
+        connection is to be treated as dead and restarted. The deadline runs
+        from the start of the current read, as in the app; bytes that arrive
+        without completing it do not extend it."""
+        if self.state == VP_VST_FAILED:
+            return 0
+        if now_ms - self.wait_since_ms >= VP_VIDEO_SILENCE_MS:
+            return self.state + 1
+        return 0
+
+    # --- input ---------------------------------------------------------------
+
+    def fail(self, text: str) -> None:
+        """Internal: enter the failed state with one error event."""
+        self.state = VP_VST_FAILED
+        self.error = text
+        self.push_event(VP_VEV_ERROR, False, 0, self.generation, 0, 0, 0, 0, 0)
+
+    def expect_header(self, now_ms: int) -> None:
+        """Internal: start reading the next 12-byte header."""
+        e: list[int] = []
+        self.acc = e
+        self.need = VP_VIDEO_HEADER_LEN
+        self.state = VP_VST_HEADER
+        self.wait_since_ms = now_ms
+
+    def on_codec(self, now_ms: int) -> None:
+        """Internal: the 4-byte codec id is complete."""
+        codec = vp_u32be_at(self.acc, 0)
+        if codec != VP_CODEC_H264:
+            self.fail("unexpected codec id " + str(codec) + " (want h264)")
+            return
+        # Until the first session header the generation is 0, or bit 31 alone
+        # for the large view's encoder (local.rs supervise loop).
+        if self.large:
+            self.generation = VP_GEN_LARGE
+        self.push_event(VP_VEV_CODEC, False, 0, self.generation, 0, 0, codec, 0, 0)
+        self.expect_header(now_ms)
+
+    def on_header(self, now_ms: int) -> None:
+        """Internal: a 12-byte header is complete."""
+        hi = vp_u32be_at(self.acc, 0)
+        lo = vp_u32be_at(self.acc, 4)
+        size = vp_u32be_at(self.acc, 8)
+        if (hi & VP_HI_HEARTBEAT) != 0:
+            self.heartbeats = self.heartbeats + 1
+            self.push_event(VP_VEV_HEARTBEAT, False, 0, self.generation, 0, 0, 0, 0, 0)
+            self.expect_header(now_ms)
+            return
+        if (hi & VP_HI_SESSION) != 0:
+            self.need_key = True
+            e: list[int] = []
+            self.config = e
+            self.width = lo
+            self.height = size
+            self.sessions = self.sessions + 1
+            self.generation = self.next_generation()
+            self.push_event(VP_VEV_SESSION, False, 0, self.generation, lo, size, hi & 0x7fffffff, 0, 0)
+            self.expect_header(now_ms)
+            return
+        if size > VP_MAX_AU:
+            self.fail("packet too large: " + str(size))
+            return
+        self.hdr_hi = hi
+        self.hdr_lo = lo
+        e2: list[int] = []
+        self.acc = e2
+        self.need = size
+        self.state = VP_VST_PAYLOAD
+        self.wait_since_ms = now_ms
+        if size == 0:
+            self.on_payload(now_ms)
+
+    def on_payload(self, now_ms: int) -> None:
+        """Internal: the payload announced by the last header is complete."""
+        size = len(self.acc)
+        self.payload_bytes = self.payload_bytes + size
+        hi = self.hdr_hi
+        if (hi & VP_HI_CONFIG) != 0:
+            self.configs = self.configs + 1
+            c: list[int] = []
+            vp_append_range(c, self.acc, 0, size)
+            self.config = c
+            off = len(self.ev_bytes)
+            vp_append_range(self.ev_bytes, self.acc, 0, size)
+            self.push_event(VP_VEV_CONFIG, False, 0, self.generation, 0, 0, 0, off, size)
+            self.expect_header(now_ms)
+            return
+        key = (hi & VP_HI_KEY) != 0
+        pts = ((hi & VP_PTS_HI_MASK) << 32) | self.hdr_lo
+        self.frames = self.frames + 1
+        if key:
+            self.keys = self.keys + 1
+            self.key_seen = True
+        if self.need_key and not key:
+            self.skipped = self.skipped + 1
+            self.push_event(VP_VEV_SKIPPED, False, pts, self.generation, 0, 0, size, 0, 0)
+            self.expect_header(now_ms)
+            return
+        self.need_key = False
+        has_cfg = key and len(self.config) > 0
+        off2 = len(self.ev_bytes)
+        total = size
+        flag = 0
+        if has_cfg:
+            vp_append_range(self.ev_bytes, self.config, 0, len(self.config))
+            total = total + len(self.config)
+            flag = 1
+        vp_append_range(self.ev_bytes, self.acc, 0, size)
+        self.push_event(VP_VEV_UNIT, key, pts, self.generation, 0, 0, flag, off2, total)
+        self.expect_header(now_ms)
+
+    def feed(self, chunk: list[int], start: int, end: int, now_ms: int) -> int:
+        """Consume chunk[start..end). Returns the number of events added.
+        `now_ms` is the caller's clock at the time these bytes arrived."""
+        before = len(self.ev_kind)
+        i = start
+        while i < end:
+            if self.state == VP_VST_FAILED:
+                break
+            self.acc.append(chunk[i])
+            i = i + 1
+            if len(self.acc) == self.need:
+                if self.state == VP_VST_CODEC:
+                    self.on_codec(now_ms)
+                elif self.state == VP_VST_HEADER:
+                    self.on_header(now_ms)
+                else:
+                    self.on_payload(now_ms)
+        return len(self.ev_kind) - before
+
+# --- writers (the phone's side of the framing) --------------------------------
+
+def vp_vid_put_codec(out: list[int]) -> None:
+    """Append the stream's 4-byte codec id."""
+    vp_put_u32be(out, VP_CODEC_H264)
+
+def vp_vid_put_session(out: list[int], width: int, height: int, client_resize: bool) -> None:
+    """Append a session header: u32 flags | u32 width | u32 height."""
+    flags = VP_HI_SESSION
+    if client_resize:
+        flags = flags | 1
+    vp_put_u32be(out, flags)
+    vp_put_u32be(out, width)
+    vp_put_u32be(out, height)
+
+def vp_vid_put_heartbeat(out: list[int]) -> None:
+    """Append a heartbeat header (no payload)."""
+    vp_put_u32be(out, VP_HI_HEARTBEAT)
+    vp_put_u32be(out, 0)
+    vp_put_u32be(out, 0)
+
+def vp_vid_put_config(out: list[int], data: list[int], start: int, end: int) -> None:
+    """Append a config packet carrying data[start..end) (SPS/PPS)."""
+    vp_put_u32be(out, VP_HI_CONFIG)
+    vp_put_u32be(out, 0)
+    vp_put_u32be(out, end - start)
+    vp_append_range(out, data, start, end)
+
+def vp_vid_put_media(out: list[int], pts_us: int, key: bool, data: list[int], start: int, end: int) -> None:
+    """Append a media packet: one access unit data[start..end) with its
+    presentation time in microseconds and the key flag. The time is cut to
+    60 bits: bit 60 is inside the app's pts mask but it is also the heartbeat
+    flag, which the receiver tests first, so a larger value cannot be sent."""
+    hi = (pts_us >> 32) & 0x0fffffff
+    if key:
+        hi = hi | VP_HI_KEY
+    vp_put_u32be(out, hi)
+    vp_put_u32be(out, pts_us & 0xffffffff)
+    vp_put_u32be(out, end - start)
+    vp_append_range(out, data, start, end)

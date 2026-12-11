@@ -1,0 +1,146 @@
+# tigr-viewphone-core / vp_geom.tg
+#
+# Coordinate mapping between the picture on screen and the phone (study
+# section 3, "rotation / crop coordinate mapping"). Reference:
+# app/native/src/ui/large.rs:48-73 (shape), 83-100 (picture size), 126-134
+# (unrotate), 170-178 (to_frame); app/native/src/control.rs:61-76 for the
+# last step to device pixels (also in vp_control.vp_ctl_touch_norm).
+#
+# Three spaces:
+#   window   pixels of the PC window; the picture occupies a rectangle
+#            (rect_x, rect_y, rect_w, rect_h) and is drawn rotated by `rot`
+#            degrees clockwise (0, 90, 180, 270), showing only the part of
+#            the frame that is not black padding
+#   frame    the decoded video frame, normalized: (0, 0) top-left ..
+#            (1, 1) bottom-right, padding included
+#   device   pixels of the video session (width x height the phone reports),
+#            which is what a touch message carries
+#
+# The padding is given as fractions per edge (vp_bands.tg: l, r, t, b).
+
+from vp_control import vp_clamp01
+
+def vp_unrotate(fx: float, fy: float, rot: int) -> tuple[float, float]:
+    """A point of the rotated picture (0..1 across what is on screen) ->
+    the same point of the unrotated picture."""
+    if rot == 90:
+        return (fy, 1.0 - fx)
+    if rot == 180:
+        return (1.0 - fx, 1.0 - fy)
+    if rot == 270:
+        return (1.0 - fy, fx)
+    return (fx, fy)
+
+def vp_rotate(gx: float, gy: float, rot: int) -> tuple[float, float]:
+    """Inverse of `vp_unrotate`: a point of the unrotated picture -> where it
+    is on screen when the picture is drawn rotated by `rot`."""
+    if rot == 90:
+        return (1.0 - gy, gx)
+    if rot == 180:
+        return (1.0 - gx, 1.0 - gy)
+    if rot == 270:
+        return (gy, 1.0 - gx)
+    return (gx, gy)
+
+def vp_span(v: float) -> float:
+    """Internal: a rectangle side, never below 0.001 (no division by zero)."""
+    if v < 0.001:
+        return 0.001
+    return v
+
+def vp_window_to_frame(px: float, py: float, rect_x: float, rect_y: float, rect_w: float, rect_h: float, rot: int, band_l: float, band_r: float, band_t: float, band_b: float) -> tuple[float, float]:
+    """A window point -> normalized frame coordinates: position inside the
+    picture rectangle (clamped to it), rotation undone, then the visible
+    part stretched back over the whole frame."""
+    fx = vp_clamp01((px - rect_x) / vp_span(rect_w))
+    fy = vp_clamp01((py - rect_y) / vp_span(rect_h))
+    x0, y0 = vp_unrotate(fx, fy, rot)
+    return (band_l + x0 * (1.0 - band_l - band_r), band_t + y0 * (1.0 - band_t - band_b))
+
+def vp_frame_to_window(xn: float, yn: float, rect_x: float, rect_y: float, rect_w: float, rect_h: float, rot: int, band_l: float, band_r: float, band_t: float, band_b: float) -> tuple[float, float]:
+    """Normalized frame coordinates -> the window point where that part of
+    the frame is drawn (the inverse of `vp_window_to_frame` for points of
+    the visible part)."""
+    vis_w = 1.0 - band_l - band_r
+    vis_h = 1.0 - band_t - band_b
+    if vis_w < 0.001:
+        vis_w = 0.001
+    if vis_h < 0.001:
+        vis_h = 0.001
+    x0 = (xn - band_l) / vis_w
+    y0 = (yn - band_t) / vis_h
+    fx, fy = vp_rotate(x0, y0, rot)
+    return (rect_x + fx * rect_w, rect_y + fy * rect_h)
+
+def vp_frame_to_device(xn: float, yn: float, session_w: int, session_h: int) -> tuple[int, int]:
+    """Normalized frame coordinates -> device pixels: clamped to 0..1,
+    multiplied by the session size and truncated (the value a touch message
+    carries; note that 1.0 gives the size itself, one past the last pixel,
+    as in the app)."""
+    return (int(vp_clamp01(xn) * float(session_w)), int(vp_clamp01(yn) * float(session_h)))
+
+def vp_device_to_frame(x: int, y: int, session_w: int, session_h: int) -> tuple[float, float]:
+    """Device pixels -> normalized frame coordinates (the pixel's corner)."""
+    if session_w <= 0 or session_h <= 0:
+        return (0.0, 0.0)
+    return (float(x) / float(session_w), float(y) / float(session_h))
+
+def vp_window_to_device(px: float, py: float, rect_x: float, rect_y: float, rect_w: float, rect_h: float, rot: int, band_l: float, band_r: float, band_t: float, band_b: float, session_w: int, session_h: int) -> tuple[int, int]:
+    """A window point -> device pixels (the two steps above)."""
+    xn, yn = vp_window_to_frame(px, py, rect_x, rect_y, rect_w, rect_h, rot, band_l, band_r, band_t, band_b)
+    return vp_frame_to_device(xn, yn, session_w, session_h)
+
+def vp_device_to_window(x: int, y: int, rect_x: float, rect_y: float, rect_w: float, rect_h: float, rot: int, band_l: float, band_r: float, band_t: float, band_b: float, session_w: int, session_h: int) -> tuple[float, float]:
+    """Device pixels -> the window point where that pixel's corner is drawn."""
+    xn, yn = vp_device_to_frame(x, y, session_w, session_h)
+    return vp_frame_to_window(xn, yn, rect_x, rect_y, rect_w, rect_h, rot, band_l, band_r, band_t, band_b)
+
+def vp_pict_aspect(frame_aspect: float, visible_w: float, visible_h: float) -> float:
+    """Width / height of what is left of the frame after the padding is cut
+    (`visible_*` from VpBands)."""
+    return frame_aspect / visible_h * visible_w
+
+def vp_shape_rot(tile_rot: int, pict_aspect: float) -> int:
+    """Rotation the picture is drawn with for the user's "rotate tiles"
+    setting: 0 and 180 are taken as they are (180 is "upside down" whatever
+    the phone's orientation); 90 and 270 are meant for portrait pictures, so
+    a picture that is already landscape gets 270 degrees more."""
+    tr = tile_rot % 360
+    if tr == 0:
+        return 0
+    if tr == 180:
+        return 180
+    if pict_aspect > 1.0:
+        return (tr + 270) % 360
+    return tr
+
+def vp_disp_aspect(rot: int, pict_aspect: float) -> float:
+    """Width / height of the picture as drawn: inverted for 90 and 270."""
+    if rot == 90 or rot == 270:
+        a = pict_aspect
+        if a < 0.01:
+            a = 0.01
+        return 1.0 / a
+    return pict_aspect
+
+def vp_picture_size(disp_aspect: float, long_px: float) -> tuple[int, int]:
+    """(width, height) of the large picture: `long_px` is the length of its
+    longer side, whichever that is; the longer side is never below 120."""
+    a = disp_aspect
+    if a < 0.01:
+        a = 0.01
+    w = long_px * a
+    h = long_px
+    if a > 1.0:
+        w = long_px
+        h = long_px / a
+    longest = w
+    if h > longest:
+        longest = h
+    if longest < 120.0:
+        if longest < 1.0:
+            longest = 1.0
+        k = 120.0 / longest
+        w = w * k
+        h = h * k
+    return (int(w + 0.5), int(h + 0.5))

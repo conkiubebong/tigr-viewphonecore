@@ -1,0 +1,153 @@
+# tigr-viewphone-core / vp_gop.tg
+#
+# The per-phone GOP cache (study section 3, "GOP cache"): the access units
+# since the last keyframe, kept so that a viewer who joins (or a tile that
+# wakes up) can rebuild the current picture at once instead of waiting for
+# the next keyframe. Reference: app/core/src/devices.rs:22-25, 588-635.
+#
+# Fill rule, for every unit the receiver publishes:
+#   1. A keyframe ends a gap. While a gap is open (a unit was lost), other
+#      units are dropped: they are neither cached nor forwarded.
+#   2. A keyframe empties the cache.
+#   3. A non-key unit with an empty cache is forwarded but not cached (there
+#      is no keyframe to start from).
+#   4. Otherwise the unit is cached when the cache holds fewer than 300 units
+#      and stays within 8 MiB. A fresh keyframe is requested once when the
+#      cache reaches 4/5 of either limit (240 units, or crossing 6 710 886
+#      bytes), so that a still screen never runs the cache to its end.
+#   5. When the unit does not fit, the whole cache is emptied (a replay must
+#      be decodable from start to end: a cut GOP is worse than none) and a
+#      keyframe is requested.
+# The unit is forwarded to the live ring in cases 2-5.
+#
+# The cache owns copies of the units' bytes. `publish` reports what happened
+# as bit flags; requesting the keyframe is the caller's job (through the
+# rate limit in vp_keyframe.tg).
+
+from vp_bytes import vp_append_range
+
+VP_GOP_CAP: int = 300
+VP_GOP_MAX_BYTES: int = 8388608
+# A tile that wakes up replays the cache only when it starts with a keyframe
+# and is at most this long (app/native/src/video.rs:79, 317).
+VP_GOP_RESYNC_MAX: int = 300
+
+# Result flags of `publish`.
+VP_PUB_FORWARD: int = 1
+VP_PUB_STORED: int = 2
+VP_PUB_REQUEST_IDR: int = 4
+VP_PUB_OVERFLOW: int = 8
+
+class VpGopCache:
+    """Units since the last keyframe. Unit `i` has `u_key[i]`, `u_pts[i]`,
+    `u_gen[i]` and its bytes at arena[u_off[i] .. u_off[i] + u_len[i]).
+
+    `cap` and `max_bytes` are the app's 300 and 8 MiB in production; tests
+    pass smaller numbers to reach the limits with little data."""
+    cap: int
+    max_bytes: int
+    gap: bool
+    u_key: list[bool]
+    u_pts: list[int]
+    u_gen: list[int]
+    u_off: list[int]
+    u_len: list[int]
+    arena: list[int]
+    stored_bytes: int
+    frames_total: int
+    bytes_total: int
+    overflows: int
+
+    def __init__(self, cap: int, max_bytes: int) -> None:
+        self.cap = cap
+        self.max_bytes = max_bytes
+        self.gap = False
+        self.u_key = []
+        self.u_pts = []
+        self.u_gen = []
+        self.u_off = []
+        self.u_len = []
+        self.arena = []
+        self.stored_bytes = 0
+        self.frames_total = 0
+        self.bytes_total = 0
+        self.overflows = 0
+
+    def count(self) -> int:
+        """Units in the cache."""
+        return len(self.u_pts)
+
+    def clear(self) -> None:
+        """Empty the cache."""
+        e0: list[bool] = []
+        self.u_key = e0
+        e1: list[int] = []
+        self.u_pts = e1
+        e2: list[int] = []
+        self.u_gen = e2
+        e3: list[int] = []
+        self.u_off = e3
+        e4: list[int] = []
+        self.u_len = e4
+        e5: list[int] = []
+        self.arena = e5
+        self.stored_bytes = 0
+
+    def mark_gap(self) -> None:
+        """A unit was lost: nothing can be decoded until the next keyframe.
+        The caller also requests a keyframe."""
+        self.gap = True
+
+    def publish(self, key: bool, pts: int, gen: int, data: list[int], start: int, end: int) -> int:
+        """Apply the fill rule to one unit; returns VP_PUB_* flags (0 when the
+        unit was dropped because of an open gap)."""
+        size = end - start
+        if key:
+            self.gap = False
+        elif self.gap:
+            return 0
+        self.bytes_total = self.bytes_total + size
+        self.frames_total = self.frames_total + 1
+        if key:
+            self.clear()
+        before = self.stored_bytes
+        n = len(self.u_pts)
+        if not key and n == 0:
+            return VP_PUB_FORWARD
+        if n < self.cap and before + size <= self.max_bytes:
+            self.u_key.append(key)
+            self.u_pts.append(pts)
+            self.u_gen.append(gen)
+            self.u_off.append(len(self.arena))
+            self.u_len.append(size)
+            vp_append_range(self.arena, data, start, end)
+            self.stored_bytes = before + size
+            flags = VP_PUB_FORWARD | VP_PUB_STORED
+            mark = self.max_bytes * 4 // 5
+            if n + 1 == self.cap * 4 // 5 or (before + size > mark and before <= mark):
+                flags = flags | VP_PUB_REQUEST_IDR
+            return flags
+        self.clear()
+        self.overflows = self.overflows + 1
+        return VP_PUB_FORWARD | VP_PUB_OVERFLOW | VP_PUB_REQUEST_IDR
+
+    def copy(self, i: int, out: list[int]) -> None:
+        """Append the bytes of cached unit `i` to `out`."""
+        vp_append_range(out, self.arena, self.u_off[i], self.u_off[i] + self.u_len[i])
+
+    def usable_for_resync(self) -> bool:
+        """True when a waking tile may replay the cache: it starts with a
+        keyframe and is not longer than VP_GOP_RESYNC_MAX. Otherwise the tile
+        asks for a keyframe instead."""
+        n = len(self.u_pts)
+        if n == 0 or n > VP_GOP_RESYNC_MAX:
+            return False
+        return self.u_key[0]
+
+    def tail_gen(self) -> int:
+        """Generation of the newest cached unit (call only when count() > 0)."""
+        return self.u_gen[len(self.u_gen) - 1]
+
+    def tail_pts(self) -> int:
+        """Time stamp of the newest cached unit (call only when count() > 0)."""
+        return self.u_pts[len(self.u_pts) - 1]

@@ -1,0 +1,8 @@
+# Compatibility entry for vp_tiers.
+from viewphonecore.stream.vp_tiers import VP_TIER_THUMB, VP_TIER_FOCUS, VP_TIER_IDLE, VP_TIER_MIN_SIZE, VP_TIER_THUMB_MAX_SIZE, VP_TIER_FOCUS_MAX_SIZE, VP_TIER_MIN_RATE, VP_TIER_THUMB_MAX_RATE
+from viewphonecore.stream.vp_tiers import VP_TIER_FOCUS_MAX_RATE, VP_TIER_MAX_FPS, VP_TIER_REQUEST_TTL_MS, VP_TIER_IDLE_RATE, VP_SW_ONLY_MAX_SIZE, VP_SW_ONLY_MAX_FPS, VP_DUAL_MAX_SIZE, VP_DUAL_MAX_FPS
+from viewphonecore.stream.vp_tiers import VP_DUAL_MAX_BITRATE, VP_DUAL_START_WAIT_MS, VP_DUAL_OFF, VP_DUAL_STARTING, VP_DUAL_ON, VP_DUAL_NO, VP_LARGE_IDLE_MS, VP_LARGE_IDLE_BUSY_MS
+from viewphonecore.stream.vp_tiers import VP_INTERACT_WINDOW_MS, VP_SENT_SET_TIER, VP_SENT_LARGE_ON, VP_SENT_LARGE_OFF, VP_SENT_REQUEST_IDR, VP_TIER_ACT_NONE, VP_TIER_ACT_DEFER, VP_TIER_ACT_SETTINGS
+from viewphonecore.stream.vp_tiers import VP_TIER_ACT_BITRATE, VP_LV_SKIP, VP_LV_DELIVER, VP_LV_GAP, VP_LV_SKIP_WANT_KEY, VpTierCfg, VpTiers, vp_clamp_int
+from viewphonecore.stream.vp_tiers import vp_tiers_make, vp_tiers_clamp, vp_tiers_equal, vp_tier_for, vp_dual_tier, VpTierRequests, VpStreamTier, VpDualDevice
+from viewphonecore.stream.vp_tiers import VpLargeView, vp_recently_input

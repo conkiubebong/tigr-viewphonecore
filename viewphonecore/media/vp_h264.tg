@@ -1,0 +1,835 @@
+# tigr-viewphone-core / vp_h264.tg
+#
+# H.264 byte-stream (Annex-B) utilities: start-code scanning, NAL unit
+# classification, access-unit splitting, keyframe detection, and parsing of
+# the sequence and picture parameter sets (enough to know the picture size,
+# profile, level, entropy coding mode and what a decoder would have to
+# support). Nothing here decodes pictures.
+#
+# Syntax follows ITU-T H.264 sections 7.3.1 (NAL unit), 7.3.2.1 (SPS),
+# 7.3.2.2 (PPS), 7.3.3 (slice header, first three fields), E.1.1 (VUI) and
+# 9.1 (Exp-Golomb codes). The access-unit splitter reproduces the app's own
+# splitter (app/core/src/bench.rs:33-73) so that the recorded sample splits
+# the same way.
+#
+# A byte buffer is a `list[int]`; ranges are (data, start, end) with `end`
+# exclusive.
+
+VP_NAL_SLICE: int = 1
+VP_NAL_IDR: int = 5
+VP_NAL_SEI: int = 6
+VP_NAL_SPS: int = 7
+VP_NAL_PPS: int = 8
+VP_NAL_AUD: int = 9
+
+VP_SLICE_P: int = 0
+VP_SLICE_B: int = 1
+VP_SLICE_I: int = 2
+VP_SLICE_SP: int = 3
+VP_SLICE_SI: int = 4
+
+# --- start codes and NAL units ---------------------------------------------------
+
+def vp_h264_find_start(d: list[int], pos: int, end: int) -> int:
+    """Index of the first `00 00 01` at or after `pos` (the index of its first
+    zero), or -1. A 4-byte start code `00 00 00 01` is found at its second
+    byte; use `vp_h264_start_begin` for the byte where it really begins."""
+    i = pos
+    while i + 3 <= end:
+        if d[i] == 0 and d[i + 1] == 0 and d[i + 2] == 1:
+            return i
+        i = i + 1
+    return -1
+
+def vp_h264_start_begin(d: list[int], start: int, at: int) -> int:
+    """First byte of the start code found at `at`: one earlier when the byte
+    before it is a zero inside the buffer (4-byte form)."""
+    if at > start and d[at - 1] == 0:
+        return at - 1
+    return at
+
+class VpNalIndex:
+    """Positions of the NAL units of a buffer.
+
+    Unit `i`: its start code begins at `sc_start[i]`, its header byte is at
+    `nal_start[i]`, and it ends before `nal_end[i]` (the next start code, or
+    the end of the buffer; trailing zero bytes are not trimmed). `nal_type[i]`
+    is the low 5 bits of the header, `nal_ref[i]` is nal_ref_idc (0..3). A
+    start code at the very end of the buffer gives a unit of type 0 and
+    length 0."""
+    sc_start: list[int]
+    nal_start: list[int]
+    nal_end: list[int]
+    nal_type: list[int]
+    nal_ref: list[int]
+
+    def __init__(self) -> None:
+        self.sc_start = []
+        self.nal_start = []
+        self.nal_end = []
+        self.nal_type = []
+        self.nal_ref = []
+
+    def count(self) -> int:
+        """Number of NAL units."""
+        return len(self.nal_start)
+
+    def add(self, sc: int, payload: int, end: int, header: int) -> None:
+        """Internal: append one unit."""
+        self.sc_start.append(sc)
+        self.nal_start.append(payload)
+        self.nal_end.append(end)
+        self.nal_type.append(header & 0x1f)
+        self.nal_ref.append((header >> 5) & 3)
+
+    def close_last(self, end: int) -> None:
+        """Internal: the unit before a new start code ends at `end`."""
+        n = len(self.nal_end)
+        if n > 0:
+            self.nal_end[n - 1] = end
+
+    def find_type(self, t: int, first: int) -> int:
+        """Index of the first unit of type `t` at or after unit `first`, or -1."""
+        i = first
+        n = len(self.nal_type)
+        while i < n:
+            if self.nal_type[i] == t:
+                return i
+            i = i + 1
+        return -1
+
+    def count_type(self, t: int) -> int:
+        """Number of units of type `t`."""
+        c = 0
+        i = 0
+        n = len(self.nal_type)
+        while i < n:
+            if self.nal_type[i] == t:
+                c = c + 1
+            i = i + 1
+        return c
+
+def vp_h264_index(d: list[int], start: int, end: int) -> VpNalIndex:
+    """Find every NAL unit of d[start..end). Bytes before the first start code
+    are ignored."""
+    ix = VpNalIndex()
+    i = start
+    while i + 3 <= end:
+        if d[i] == 0 and d[i + 1] == 0 and d[i + 2] == 1:
+            sc = vp_h264_start_begin(d, start, i)
+            payload = i + 3
+            header = 0
+            if payload < end:
+                header = d[payload]
+            ix.close_last(sc)
+            ix.add(sc, payload, end, header)
+            i = i + 3
+        else:
+            i = i + 1
+    return ix
+
+def vp_h264_has_type(d: list[int], start: int, end: int, t: int) -> bool:
+    """True when d[start..end) contains a NAL unit of type `t`."""
+    i = start
+    while i + 3 <= end:
+        if d[i] == 0 and d[i + 1] == 0 and d[i + 2] == 1:
+            if i + 3 < end and (d[i + 3] & 0x1f) == t:
+                return True
+            i = i + 3
+        else:
+            i = i + 1
+    return False
+
+def vp_h264_is_key(d: list[int], start: int, end: int) -> bool:
+    """True when the access unit d[start..end) contains an IDR slice (NAL
+    type 5): the stream can be decoded starting here."""
+    return vp_h264_has_type(d, start, end, VP_NAL_IDR)
+
+class VpAuList:
+    """Access units of a buffer: unit `i` is d[au_start[i]..au_end[i]) and
+    `au_key[i]` says whether it holds an IDR slice."""
+    au_start: list[int]
+    au_end: list[int]
+    au_key: list[bool]
+
+    def __init__(self) -> None:
+        self.au_start = []
+        self.au_end = []
+        self.au_key = []
+
+    def count(self) -> int:
+        """Number of access units."""
+        return len(self.au_start)
+
+    def add(self, begin: int, end: int, key: bool) -> None:
+        """Internal: append one access unit (empty ranges are dropped)."""
+        if end > begin:
+            self.au_start.append(begin)
+            self.au_end.append(end)
+            self.au_key.append(key)
+
+    def keys(self) -> int:
+        """Number of key access units."""
+        c = 0
+        for k in self.au_key:
+            if k:
+                c = c + 1
+        return c
+
+def vp_h264_split_aus(d: list[int], start: int, end: int) -> VpAuList:
+    """Split an Annex-B stream into access units the way the app's sample
+    pump does (bench.rs:33-73): an access unit delimiter (NAL 9) begins a new
+    unit; a stream without delimiters comes out as one unit; a unit is key
+    when it contains NAL 5. Each unit begins at its first start code
+    (including the extra zero of a 4-byte code)."""
+    aus = VpAuList()
+    ix = vp_h264_index(d, start, end)
+    cur = -1
+    key = False
+    i = 0
+    n = ix.count()
+    while i < n:
+        t = ix.nal_type[i]
+        sc = ix.sc_start[i]
+        if t == VP_NAL_AUD:
+            if cur >= 0:
+                aus.add(cur, sc, key)
+            cur = sc
+            key = False
+        elif cur < 0:
+            cur = sc
+        if t == VP_NAL_IDR:
+            key = True
+        i = i + 1
+    if cur >= 0:
+        aus.add(cur, end, key)
+    return aus
+
+# --- bit reader --------------------------------------------------------------------
+
+def vp_h264_rbsp(d: list[int], start: int, end: int) -> list[int]:
+    """Copy d[start..end) without emulation prevention bytes: every `03` that
+    follows two zero bytes is dropped (H.264 7.4.1). `start` is the byte after
+    the NAL header."""
+    out: list[int] = []
+    zeros = 0
+    i = start
+    while i < end:
+        b = d[i]
+        if zeros >= 2 and b == 3:
+            zeros = 0
+        else:
+            out.append(b)
+            if b == 0:
+                zeros = zeros + 1
+            else:
+                zeros = 0
+        i = i + 1
+    return out
+
+class VpBits:
+    """Bit reader over the payload of one NAL unit (most significant bit
+    first). `load` copies the payload without emulation prevention bytes.
+    Reading past the end sets `err` and returns 0, so a parser can read
+    straight through and test `err` once at the end."""
+    data: list[int]
+    pos: int
+    size: int
+    stop: int
+    err: bool
+
+    def __init__(self) -> None:
+        self.data = []
+        self.pos = 0
+        self.size = 0
+        self.stop = -1
+        self.err = False
+
+    def load(self, d: list[int], start: int, end: int) -> None:
+        """Take d[start..end) (the bytes after the NAL header) as the payload."""
+        r = vp_h264_rbsp(d, start, end)
+        n = len(r)
+        # Position of the last 1 bit: the rbsp_stop_one_bit.
+        stop = -1
+        i = n - 1
+        while i >= 0 and stop < 0:
+            b = r[i]
+            if b != 0:
+                k = 0
+                while ((b >> k) & 1) == 0:
+                    k = k + 1
+                stop = i * 8 + (7 - k)
+            i = i - 1
+        self.data = r
+        self.pos = 0
+        self.size = n * 8
+        self.stop = stop
+        self.err = False
+
+    def bits_left(self) -> int:
+        """Bits not read yet (including the trailing bits)."""
+        return self.size - self.pos
+
+    def more_rbsp_data(self) -> bool:
+        """True while syntax elements remain before the stop bit (7.2)."""
+        return self.stop >= 0 and self.pos < self.stop
+
+    def bit(self) -> int:
+        """Read one bit."""
+        if self.pos >= self.size:
+            self.err = True
+            return 0
+        v = (self.data[self.pos >> 3] >> (7 - (self.pos & 7))) & 1
+        self.pos = self.pos + 1
+        return v
+
+    def u(self, n: int) -> int:
+        """Read an unsigned value of `n` bits (0..32)."""
+        v = 0
+        i = 0
+        while i < n:
+            v = (v << 1) | self.bit()
+            i = i + 1
+        return v
+
+    def ue(self) -> int:
+        """Read an unsigned Exp-Golomb code: z zero bits, a 1, then z bits;
+        value = 2^z - 1 + those bits."""
+        z = 0
+        while self.bit() == 0:
+            if self.err or z >= 32:
+                self.err = True
+                return 0
+            z = z + 1
+        if z == 0:
+            return 0
+        return (1 << z) - 1 + self.u(z)
+
+    def se(self) -> int:
+        """Read a signed Exp-Golomb code: 0, +1, -1, +2, -2, ..."""
+        k = self.ue()
+        if (k & 1) == 1:
+            return (k + 1) // 2
+        return 0 - (k // 2)
+
+def vp_h264_skip_scaling_list(b: VpBits, size: int) -> None:
+    """Read past one scaling list of `size` entries (7.3.2.1.1.1)."""
+    last = 8
+    nxt = 8
+    j = 0
+    while j < size:
+        if nxt != 0:
+            delta = b.se()
+            nxt = (last + delta + 256) % 256
+        if nxt != 0:
+            last = nxt
+        j = j + 1
+
+def vp_h264_skip_hrd(b: VpBits) -> None:
+    """Read past hrd_parameters() (E.1.2)."""
+    cnt = b.ue() + 1
+    b.u(8)
+    i = 0
+    while i < cnt and not b.err:
+        b.ue()
+        b.ue()
+        b.bit()
+        i = i + 1
+    b.u(20)
+
+# --- sequence parameter set ----------------------------------------------------------
+
+class VpSps:
+    """What a sequence parameter set says. `ok` is False when the unit is not
+    an SPS or ended early. `width`/`height` are the displayed size in pixels
+    (after cropping); `coded_width`/`coded_height` are whole macroblocks.
+    Fields that the stream may omit keep the value -1 (or 0 for sizes)."""
+    ok: bool
+    profile_idc: int
+    constraint_flags: int
+    level_idc: int
+    sps_id: int
+    chroma_format_idc: int
+    separate_colour_plane: int
+    bit_depth_luma: int
+    bit_depth_chroma: int
+    scaling_matrix: int
+    log2_max_frame_num: int
+    poc_type: int
+    log2_max_poc_lsb: int
+    delta_poc_always_zero: int
+    max_num_ref_frames: int
+    gaps_allowed: int
+    mb_width: int
+    map_units_height: int
+    frame_mbs_only: int
+    mb_adaptive: int
+    direct_8x8: int
+    crop_left: int
+    crop_right: int
+    crop_top: int
+    crop_bottom: int
+    coded_width: int
+    coded_height: int
+    width: int
+    height: int
+    vui_present: int
+    aspect_ratio_idc: int
+    sar_width: int
+    sar_height: int
+    video_format: int
+    full_range: int
+    colour_primaries: int
+    transfer: int
+    matrix: int
+    num_units_in_tick: int
+    time_scale: int
+    fixed_frame_rate: int
+    nal_hrd: int
+    vcl_hrd: int
+    pic_struct_present: int
+    max_num_reorder_frames: int
+    max_dec_frame_buffering: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.profile_idc = 0
+        self.constraint_flags = 0
+        self.level_idc = 0
+        self.sps_id = 0
+        self.chroma_format_idc = 1
+        self.separate_colour_plane = 0
+        self.bit_depth_luma = 8
+        self.bit_depth_chroma = 8
+        self.scaling_matrix = 0
+        self.log2_max_frame_num = 0
+        self.poc_type = 0
+        self.log2_max_poc_lsb = 0
+        self.delta_poc_always_zero = 0
+        self.max_num_ref_frames = 0
+        self.gaps_allowed = 0
+        self.mb_width = 0
+        self.map_units_height = 0
+        self.frame_mbs_only = 0
+        self.mb_adaptive = 0
+        self.direct_8x8 = 0
+        self.crop_left = 0
+        self.crop_right = 0
+        self.crop_top = 0
+        self.crop_bottom = 0
+        self.coded_width = 0
+        self.coded_height = 0
+        self.width = 0
+        self.height = 0
+        self.vui_present = 0
+        self.aspect_ratio_idc = -1
+        self.sar_width = 0
+        self.sar_height = 0
+        self.video_format = -1
+        self.full_range = -1
+        self.colour_primaries = -1
+        self.transfer = -1
+        self.matrix = -1
+        self.num_units_in_tick = 0
+        self.time_scale = 0
+        self.fixed_frame_rate = -1
+        self.nal_hrd = 0
+        self.vcl_hrd = 0
+        self.pic_struct_present = 0
+        self.max_num_reorder_frames = -1
+        self.max_dec_frame_buffering = -1
+
+def vp_h264_is_high_family(profile_idc: int) -> bool:
+    """Profiles whose SPS carries the chroma format / bit depth block."""
+    p = profile_idc
+    return p == 100 or p == 110 or p == 122 or p == 244 or p == 44 or p == 83 or p == 86 or p == 118 or p == 128 or p == 138 or p == 139 or p == 134 or p == 135
+
+def vp_h264_parse_vui(b: VpBits, s: VpSps) -> None:
+    """Internal: read vui_parameters() into `s` (E.1.1)."""
+    if b.bit() == 1:
+        s.aspect_ratio_idc = b.u(8)
+        if s.aspect_ratio_idc == 255:
+            s.sar_width = b.u(16)
+            s.sar_height = b.u(16)
+    if b.bit() == 1:
+        b.bit()
+    if b.bit() == 1:
+        s.video_format = b.u(3)
+        s.full_range = b.bit()
+        if b.bit() == 1:
+            s.colour_primaries = b.u(8)
+            s.transfer = b.u(8)
+            s.matrix = b.u(8)
+    if b.bit() == 1:
+        b.ue()
+        b.ue()
+    if b.bit() == 1:
+        s.num_units_in_tick = b.u(32)
+        s.time_scale = b.u(32)
+        s.fixed_frame_rate = b.bit()
+    s.nal_hrd = b.bit()
+    if s.nal_hrd == 1:
+        vp_h264_skip_hrd(b)
+    s.vcl_hrd = b.bit()
+    if s.vcl_hrd == 1:
+        vp_h264_skip_hrd(b)
+    if s.nal_hrd == 1 or s.vcl_hrd == 1:
+        b.bit()
+    s.pic_struct_present = b.bit()
+    if b.bit() == 1:
+        b.bit()
+        b.ue()
+        b.ue()
+        b.ue()
+        b.ue()
+        s.max_num_reorder_frames = b.ue()
+        s.max_dec_frame_buffering = b.ue()
+
+def vp_h264_parse_sps(d: list[int], nal_start: int, nal_end: int) -> VpSps:
+    """Parse the SPS whose NAL header byte is at d[nal_start]."""
+    s = VpSps()
+    if nal_end - nal_start < 4 or (d[nal_start] & 0x1f) != VP_NAL_SPS:
+        return s
+    b = VpBits()
+    b.load(d, nal_start + 1, nal_end)
+    s.profile_idc = b.u(8)
+    s.constraint_flags = b.u(8)
+    s.level_idc = b.u(8)
+    s.sps_id = b.ue()
+    if vp_h264_is_high_family(s.profile_idc):
+        s.chroma_format_idc = b.ue()
+        if s.chroma_format_idc == 3:
+            s.separate_colour_plane = b.bit()
+        s.bit_depth_luma = b.ue() + 8
+        s.bit_depth_chroma = b.ue() + 8
+        b.bit()
+        s.scaling_matrix = b.bit()
+        if s.scaling_matrix == 1:
+            lists = 8
+            if s.chroma_format_idc == 3:
+                lists = 12
+            i = 0
+            while i < lists and not b.err:
+                if b.bit() == 1:
+                    if i < 6:
+                        vp_h264_skip_scaling_list(b, 16)
+                    else:
+                        vp_h264_skip_scaling_list(b, 64)
+                i = i + 1
+    s.log2_max_frame_num = b.ue() + 4
+    s.poc_type = b.ue()
+    if s.poc_type == 0:
+        s.log2_max_poc_lsb = b.ue() + 4
+    elif s.poc_type == 1:
+        s.delta_poc_always_zero = b.bit()
+        b.se()
+        b.se()
+        cycle = b.ue()
+        k = 0
+        while k < cycle and not b.err:
+            b.se()
+            k = k + 1
+    s.max_num_ref_frames = b.ue()
+    s.gaps_allowed = b.bit()
+    s.mb_width = b.ue() + 1
+    s.map_units_height = b.ue() + 1
+    s.frame_mbs_only = b.bit()
+    if s.frame_mbs_only == 0:
+        s.mb_adaptive = b.bit()
+    s.direct_8x8 = b.bit()
+    if b.bit() == 1:
+        s.crop_left = b.ue()
+        s.crop_right = b.ue()
+        s.crop_top = b.ue()
+        s.crop_bottom = b.ue()
+    s.vui_present = b.bit()
+    if b.err:
+        return s
+    # Everything the picture size needs has been read; a damaged VUI does not
+    # invalidate it.
+    if s.vui_present == 1:
+        vp_h264_parse_vui(b, s)
+    s.coded_width = s.mb_width * 16
+    s.coded_height = (2 - s.frame_mbs_only) * s.map_units_height * 16
+    # Crop units (7.4.2.1.1, Table 6-1).
+    array_type = s.chroma_format_idc
+    if s.separate_colour_plane == 1:
+        array_type = 0
+    unit_x = 1
+    unit_y = 2 - s.frame_mbs_only
+    if array_type == 1:
+        unit_x = 2
+        unit_y = 2 * (2 - s.frame_mbs_only)
+    elif array_type == 2:
+        unit_x = 2
+    s.width = s.coded_width - unit_x * (s.crop_left + s.crop_right)
+    s.height = s.coded_height - unit_y * (s.crop_top + s.crop_bottom)
+    s.ok = s.width > 0 and s.height > 0
+    return s
+
+def vp_h264_profile_name(profile_idc: int, constraint_flags: int) -> str:
+    """Readable profile name. `constraint_flags` is the byte after
+    profile_idc (constraint_set0_flag is its top bit)."""
+    set1 = (constraint_flags & 0x40) != 0
+    set3 = (constraint_flags & 0x10) != 0
+    set4 = (constraint_flags & 0x08) != 0
+    if profile_idc == 66:
+        if set1:
+            return "Constrained Baseline"
+        return "Baseline"
+    if profile_idc == 77:
+        return "Main"
+    if profile_idc == 88:
+        return "Extended"
+    if profile_idc == 100:
+        if set4 and (constraint_flags & 0x04) != 0:
+            return "Constrained High"
+        if set4:
+            return "Progressive High"
+        return "High"
+    if profile_idc == 110:
+        if set3:
+            return "High 10 Intra"
+        return "High 10"
+    if profile_idc == 122:
+        return "High 4:2:2"
+    if profile_idc == 244:
+        return "High 4:4:4 Predictive"
+    return "profile " + str(profile_idc)
+
+def vp_h264_level_name(profile_idc: int, constraint_flags: int, level_idc: int) -> str:
+    """Level as text: "3.1", "4", "1b"."""
+    if level_idc == 11 and (constraint_flags & 0x10) != 0 and (profile_idc == 66 or profile_idc == 77 or profile_idc == 88):
+        return "1b"
+    if level_idc == 9:
+        return "1b"
+    out = str(level_idc // 10)
+    if level_idc % 10 != 0:
+        out = out + "." + str(level_idc % 10)
+    return out
+
+def vp_h264_fps_x1000(s: VpSps) -> int:
+    """Frame rate the SPS declares, times 1000 (0 when it has no timing
+    information): time_scale / (2 * num_units_in_tick)."""
+    if s.num_units_in_tick <= 0 or s.time_scale <= 0:
+        return 0
+    return s.time_scale * 1000 // (2 * s.num_units_in_tick)
+
+# --- picture parameter set -----------------------------------------------------------
+
+class VpPps:
+    """What a picture parameter set says. `cabac` is entropy_coding_mode_flag
+    (False = CAVLC). `has_ext` tells whether the optional tail
+    (transform_8x8_mode, scaling matrix, second chroma offset) is present."""
+    ok: bool
+    pps_id: int
+    sps_id: int
+    cabac: bool
+    bottom_field_poc: int
+    num_slice_groups: int
+    num_ref_l0: int
+    num_ref_l1: int
+    weighted_pred: int
+    weighted_bipred_idc: int
+    init_qp: int
+    init_qs: int
+    chroma_qp_offset: int
+    deblocking_control: int
+    constrained_intra: int
+    redundant_pic_cnt: int
+    has_ext: bool
+    transform_8x8: int
+    scaling_matrix: int
+    second_chroma_qp_offset: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.pps_id = 0
+        self.sps_id = 0
+        self.cabac = False
+        self.bottom_field_poc = 0
+        self.num_slice_groups = 1
+        self.num_ref_l0 = 1
+        self.num_ref_l1 = 1
+        self.weighted_pred = 0
+        self.weighted_bipred_idc = 0
+        self.init_qp = 26
+        self.init_qs = 26
+        self.chroma_qp_offset = 0
+        self.deblocking_control = 0
+        self.constrained_intra = 0
+        self.redundant_pic_cnt = 0
+        self.has_ext = False
+        self.transform_8x8 = 0
+        self.scaling_matrix = 0
+        self.second_chroma_qp_offset = 0
+
+def vp_h264_parse_pps(d: list[int], nal_start: int, nal_end: int) -> VpPps:
+    """Parse the PPS whose NAL header byte is at d[nal_start]. A PPS with
+    more than one slice group (flexible macroblock ordering) is reported with
+    `num_slice_groups` set and `ok` False: its map is not read."""
+    p = VpPps()
+    if nal_end - nal_start < 2 or (d[nal_start] & 0x1f) != VP_NAL_PPS:
+        return p
+    b = VpBits()
+    b.load(d, nal_start + 1, nal_end)
+    p.pps_id = b.ue()
+    p.sps_id = b.ue()
+    p.cabac = b.bit() == 1
+    p.bottom_field_poc = b.bit()
+    p.num_slice_groups = b.ue() + 1
+    if p.num_slice_groups > 1:
+        return p
+    p.num_ref_l0 = b.ue() + 1
+    p.num_ref_l1 = b.ue() + 1
+    p.weighted_pred = b.bit()
+    p.weighted_bipred_idc = b.u(2)
+    p.init_qp = 26 + b.se()
+    p.init_qs = 26 + b.se()
+    p.chroma_qp_offset = b.se()
+    p.deblocking_control = b.bit()
+    p.constrained_intra = b.bit()
+    p.redundant_pic_cnt = b.bit()
+    if b.err:
+        return p
+    p.second_chroma_qp_offset = p.chroma_qp_offset
+    if b.more_rbsp_data():
+        p.has_ext = True
+        p.transform_8x8 = b.bit()
+        p.scaling_matrix = b.bit()
+        if p.scaling_matrix == 0:
+            p.second_chroma_qp_offset = b.se()
+    p.ok = not b.err
+    return p
+
+# --- slice header ----------------------------------------------------------------------
+
+def vp_h264_slice_info(d: list[int], nal_start: int, nal_end: int) -> tuple[int, int, int]:
+    """(first_mb_in_slice, slice_type 0..4, pic_parameter_set_id) of the slice
+    whose NAL header byte is at d[nal_start]; (-1, -1, -1) when it is not a
+    slice or is cut short. slice_type is reduced modulo 5 (VP_SLICE_*)."""
+    t = d[nal_start] & 0x1f
+    if t != VP_NAL_SLICE and t != VP_NAL_IDR:
+        return (-1, -1, -1)
+    lim = nal_end
+    if lim > nal_start + 17:
+        lim = nal_start + 17
+    b = VpBits()
+    b.load(d, nal_start + 1, lim)
+    first_mb = b.ue()
+    st = b.ue()
+    pps = b.ue()
+    if b.err:
+        return (-1, -1, -1)
+    return (first_mb, st % 5, pps)
+
+class VpSliceHeader:
+    """The fields of a slice header up to the deblocking parameters (7.3.3),
+    for I and P slices. `ok` is False for other slice types, for a header
+    that uses features this reader does not follow (see
+    `vp_h264_parse_slice_header`) or for a slice cut short. It exists to
+    answer "what would a decoder for this stream have to support": slices
+    per picture, reference list changes, memory management operations,
+    quantizer, and whether the in-loop deblocking filter is on."""
+    ok: bool
+    first_mb: int
+    slice_type: int
+    pps_id: int
+    frame_num: int
+    field_pic: int
+    idr_pic_id: int
+    poc_lsb: int
+    num_ref_override: int
+    num_ref_l0: int
+    ref_list_modified: int
+    adaptive_marking: int
+    long_term_reference: int
+    slice_qp: int
+    disable_deblocking_idc: int
+    alpha_offset_div2: int
+    beta_offset_div2: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.first_mb = -1
+        self.slice_type = -1
+        self.pps_id = -1
+        self.frame_num = 0
+        self.field_pic = 0
+        self.idr_pic_id = -1
+        self.poc_lsb = -1
+        self.num_ref_override = 0
+        self.num_ref_l0 = 0
+        self.ref_list_modified = 0
+        self.adaptive_marking = 0
+        self.long_term_reference = 0
+        self.slice_qp = 0
+        self.disable_deblocking_idc = 0
+        self.alpha_offset_div2 = 0
+        self.beta_offset_div2 = 0
+
+def vp_h264_parse_slice_header(d: list[int], nal_start: int, nal_end: int, sps: VpSps, pps: VpPps) -> VpSliceHeader:
+    """Parse the header of the I or P slice whose NAL header byte is at
+    d[nal_start], with the parameter sets it refers to.
+
+    Not followed (the result has `ok` False from that point on): B, SP and SI
+    slices, picture order count type 1 with explicit deltas, reference list
+    modification commands, memory management commands, weighted prediction
+    tables, CABAC, redundant pictures, more than one slice group."""
+    h = VpSliceHeader()
+    nal = d[nal_start]
+    t = nal & 0x1f
+    if t != VP_NAL_SLICE and t != VP_NAL_IDR:
+        return h
+    lim = nal_end
+    if lim > nal_start + 65:
+        lim = nal_start + 65
+    b = VpBits()
+    b.load(d, nal_start + 1, lim)
+    h.first_mb = b.ue()
+    h.slice_type = b.ue() % 5
+    h.pps_id = b.ue()
+    h.frame_num = b.u(sps.log2_max_frame_num)
+    if sps.frame_mbs_only == 0:
+        h.field_pic = b.bit()
+        if h.field_pic == 1:
+            b.bit()
+    if t == VP_NAL_IDR:
+        h.idr_pic_id = b.ue()
+    if sps.poc_type == 0:
+        h.poc_lsb = b.u(sps.log2_max_poc_lsb)
+        if pps.bottom_field_poc == 1 and h.field_pic == 0:
+            b.se()
+    elif sps.poc_type == 1:
+        if sps.delta_poc_always_zero == 0:
+            return h
+    if pps.redundant_pic_cnt == 1 or pps.num_slice_groups > 1 or pps.cabac:
+        return h
+    if h.slice_type != VP_SLICE_I and h.slice_type != VP_SLICE_P:
+        return h
+    h.num_ref_l0 = pps.num_ref_l0
+    if h.slice_type == VP_SLICE_P:
+        h.num_ref_override = b.bit()
+        if h.num_ref_override == 1:
+            h.num_ref_l0 = b.ue() + 1
+        h.ref_list_modified = b.bit()
+        if h.ref_list_modified == 1:
+            return h
+        if pps.weighted_pred == 1:
+            return h
+    if ((nal >> 5) & 3) != 0:
+        if t == VP_NAL_IDR:
+            b.bit()
+            h.long_term_reference = b.bit()
+        else:
+            h.adaptive_marking = b.bit()
+            if h.adaptive_marking == 1:
+                return h
+    h.slice_qp = pps.init_qp + b.se()
+    if pps.deblocking_control == 1:
+        h.disable_deblocking_idc = b.ue()
+        if h.disable_deblocking_idc != 1:
+            h.alpha_offset_div2 = b.se()
+            h.beta_offset_div2 = b.se()
+    h.ok = not b.err
+    return h

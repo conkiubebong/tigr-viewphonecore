@@ -1,0 +1,38 @@
+{
+  "name": "tigr-viewphonecore",
+  "description": "Tigr protocol codecs and stream state for DaoMaiViewPhone.",
+  "latest": "v0.1.3",
+  "versions": {
+    "v0.1.3": {
+      "dependencies": {
+        "tigr-bytesutil": "v0.1.5"
+      },
+      "url": "https://github.com/conkiubebong/tigr-viewphonecore/releases/download/v0.1.3/tigr-viewphonecore-v0.1.3.zip",
+      "sha256": "d262e1292f97b41e5687b4c76e9adf7fbc3ef44a380843bf1b86e17d40ee49ca",
+      "date": "2026-12-11"
+    }
+  },
+  "imports": [
+    "viewphonecore",
+    "vp_audio",
+    "vp_bands",
+    "vp_bytes",
+    "vp_control",
+    "vp_devmsg",
+    "vp_fit",
+    "vp_geom",
+    "vp_gop",
+    "vp_h264",
+    "vp_keyframe",
+    "vp_lane",
+    "vp_launch",
+    "vp_ring",
+    "vp_testkit",
+    "vp_tiers",
+    "vp_video",
+    "vp_watchdog"
+  ],
+  "verified_targets": [
+    "windows-x64"
+  ]
+}

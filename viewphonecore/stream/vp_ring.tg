@@ -1,0 +1,254 @@
+# tigr-viewphone-core / vp_ring.tg
+#
+# Live distribution of access units to viewers (study section 3, "lagging
+# consumer"; open question C14).
+#
+#   VpUnitRing    the last N units (64 in the app). The ring OWNS the units.
+#   VpRingCursor  one viewer's position: a sequence number, nothing else.
+#   VpConsumer    what a viewer does with what it reads: skip to a keyframe
+#                 after falling behind, start a new decoder when the video
+#                 session changes, skip what a GOP replay already showed.
+#
+# C14 answer in code: a unit is published once, gets the next sequence
+# number and overwrites the oldest slot. A viewer never holds a unit; it
+# holds the sequence number it wants next. A viewer whose number has been
+# overwritten learns how many units it missed, is moved to the oldest unit
+# still held, and (VpConsumer) drops everything until the next keyframe
+# while a keyframe is requested. No reference counting, no shared ownership,
+# and a slow viewer costs nothing but its integer.
+#
+# This reproduces the observable behaviour of the app's broadcast channel of
+# capacity 64 (app/core/src/devices.rs:25, 634; reader
+# app/native/src/video.rs:354-424): a receiver created now sees only later
+# units; a receiver more than 64 behind gets "lagged by n".
+
+from vp_bytes import vp_append_range
+
+VP_RING_CAP: int = 64
+
+VP_RECV_EMPTY: int = -1
+VP_RECV_LAGGED: int = -2
+
+# How long a viewer waits for a unit before it looks at its flags again.
+VP_RECV_WAIT_MS: int = 250
+# A viewer that is not being shown frees its decoder after this long
+# (app/native/src/video.rs:82) and gives up its subscription after
+# VP_UNWATCH_AFTER_MS (video.rs:85).
+VP_DORMANT_FREE_MS: int = 5000
+VP_UNWATCH_AFTER_MS: int = 10000
+
+# Decisions of VpConsumer.on_unit.
+VP_CON_SKIP: int = 0
+VP_CON_DECODE: int = 1
+
+class VpRingCursor:
+    """A viewer's position in a ring: the sequence number it reads next.
+    `missed` is the count reported by the last VP_RECV_LAGGED; `lagged_total`
+    adds them up."""
+    next_seq: int
+    missed: int
+    lagged_total: int
+
+    def __init__(self, next_seq: int) -> None:
+        self.next_seq = next_seq
+        self.missed = 0
+        self.lagged_total = 0
+
+class VpUnitRing:
+    """The newest `cap` access units, by sequence number (first unit is 0).
+
+    `publish` copies the unit in. Read with a cursor: `recv(cursor)` returns
+    the sequence number of the unit to handle (then use `key_of`, `pts_of`,
+    `gen_of`, `size_of`, `copy`), VP_RECV_EMPTY when the viewer is up to date,
+    or VP_RECV_LAGGED when units were overwritten before the viewer read
+    them (`cursor.missed` says how many; the cursor then points at the
+    oldest unit still held)."""
+    cap: int
+    next_seq: int
+    s_key: list[bool]
+    s_pts: list[int]
+    s_gen: list[int]
+    s_data: list[list[int]]
+
+    def __init__(self, cap: int) -> None:
+        self.cap = cap
+        self.next_seq = 0
+        self.s_key = []
+        self.s_pts = []
+        self.s_gen = []
+        self.s_data = []
+
+    def publish(self, key: bool, pts: int, gen: int, data: list[int], start: int, end: int) -> int:
+        """Add one unit; returns its sequence number."""
+        seq = self.next_seq
+        copy: list[int] = []
+        vp_append_range(copy, data, start, end)
+        if len(self.s_pts) < self.cap:
+            self.s_key.append(key)
+            self.s_pts.append(pts)
+            self.s_gen.append(gen)
+            self.s_data.append(copy)
+        else:
+            slot = seq % self.cap
+            self.s_key[slot] = key
+            self.s_pts[slot] = pts
+            self.s_gen[slot] = gen
+            self.s_data[slot] = copy
+        self.next_seq = seq + 1
+        return seq
+
+    def oldest_seq(self) -> int:
+        """Sequence number of the oldest unit still held."""
+        if self.next_seq > self.cap:
+            return self.next_seq - self.cap
+        return 0
+
+    def held(self) -> int:
+        """Units currently held."""
+        return self.next_seq - self.oldest_seq()
+
+    def subscribe(self) -> VpRingCursor:
+        """A cursor for a viewer that joins now: it sees only later units."""
+        return VpRingCursor(self.next_seq)
+
+    def recv(self, cur: VpRingCursor) -> int:
+        """Next thing for the viewer at `cur` (see the class comment)."""
+        oldest = self.oldest_seq()
+        if cur.next_seq < oldest:
+            cur.missed = oldest - cur.next_seq
+            cur.lagged_total = cur.lagged_total + cur.missed
+            cur.next_seq = oldest
+            return VP_RECV_LAGGED
+        if cur.next_seq >= self.next_seq:
+            return VP_RECV_EMPTY
+        seq = cur.next_seq
+        cur.next_seq = seq + 1
+        return seq
+
+    def backlog(self, cur: VpRingCursor) -> int:
+        """Units the viewer at `cur` has not read yet (including overwritten
+        ones)."""
+        return self.next_seq - cur.next_seq
+
+    def key_of(self, seq: int) -> bool:
+        """Key flag of held unit `seq`."""
+        return self.s_key[seq % self.cap]
+
+    def pts_of(self, seq: int) -> int:
+        """Time stamp of held unit `seq`."""
+        return self.s_pts[seq % self.cap]
+
+    def gen_of(self, seq: int) -> int:
+        """Generation of held unit `seq`."""
+        return self.s_gen[seq % self.cap]
+
+    def size_of(self, seq: int) -> int:
+        """Byte length of held unit `seq`."""
+        return len(self.s_data[seq % self.cap])
+
+    def copy(self, seq: int, out: list[int]) -> None:
+        """Append the bytes of held unit `seq` to `out`."""
+        slot = seq % self.cap
+        n = len(self.s_data[slot])
+        i = 0
+        while i < n:
+            out.append(self.s_data[slot][i])
+            i = i + 1
+
+class VpConsumer:
+    """Decode policy of one viewer (app/native/src/video.rs:304-424).
+
+    Feed it what the ring cursor returns:
+      on_lagged()            units were missed: wait for a keyframe; returns
+                             True = request a keyframe from the phone
+      on_unit(key, pts, gen) VP_CON_DECODE or VP_CON_SKIP; after it,
+                             `new_decoder` says whether the decoder has to be
+                             rebuilt before decoding (session changed)
+      on_gop_replay(...)     the viewer replayed the GOP cache: live units up
+                             to the replayed tail are skipped
+      on_resync_failed()     no usable GOP: wait for a keyframe; True =
+                             request one
+    `need_key` starts True for a viewer that was not being shown when it was
+    created."""
+    need_key: bool
+    lag_wait: bool
+    has_gen: bool
+    cur_gen: int
+    has_skip: bool
+    skip_gen: int
+    skip_pts: int
+    new_decoder: bool
+    decoded: int
+    skipped: int
+    decoders: int
+
+    def __init__(self, need_key: bool) -> None:
+        self.need_key = need_key
+        self.lag_wait = False
+        self.has_gen = False
+        self.cur_gen = 0
+        self.has_skip = False
+        self.skip_gen = 0
+        self.skip_pts = 0
+        self.new_decoder = False
+        self.decoded = 0
+        self.skipped = 0
+        self.decoders = 1
+
+    def on_lagged(self) -> bool:
+        """The cursor reported VP_RECV_LAGGED. Until the next keyframe the
+        units are dropped without being looked at (the app does not even
+        compare their generation)."""
+        self.need_key = True
+        self.lag_wait = True
+        return True
+
+    def on_gop_replay(self, tail_gen: int, tail_pts: int) -> None:
+        """The GOP cache was decoded from its keyframe to its tail."""
+        self.has_skip = True
+        self.skip_gen = tail_gen
+        self.skip_pts = tail_pts
+        self.has_gen = True
+        self.cur_gen = tail_gen
+        self.need_key = False
+
+    def on_resync_failed(self) -> bool:
+        """The GOP cache was empty, did not start with a keyframe or was too
+        long to replay."""
+        self.need_key = True
+        return True
+
+    def on_decoder_freed(self) -> None:
+        """The viewer dropped its decoder while it was not shown; the next
+        decoder starts at a keyframe."""
+        self.need_key = True
+
+    def on_unit(self, key: bool, pts: int, gen: int) -> int:
+        """Decide what to do with a live unit."""
+        self.new_decoder = False
+        if self.lag_wait:
+            if not key:
+                self.skipped = self.skipped + 1
+                return VP_CON_SKIP
+            self.lag_wait = False
+            self.need_key = False
+        if self.has_gen and self.cur_gen != gen:
+            self.new_decoder = True
+            self.decoders = self.decoders + 1
+            self.need_key = True
+            self.has_skip = False
+        self.has_gen = True
+        self.cur_gen = gen
+        if self.has_skip:
+            if gen == self.skip_gen and pts <= self.skip_pts:
+                self.skipped = self.skipped + 1
+                return VP_CON_SKIP
+            self.has_skip = False
+        if self.need_key:
+            if key:
+                self.need_key = False
+            else:
+                self.skipped = self.skipped + 1
+                return VP_CON_SKIP
+        self.decoded = self.decoded + 1
+        return VP_CON_DECODE

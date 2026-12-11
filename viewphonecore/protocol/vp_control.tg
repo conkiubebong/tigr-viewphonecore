@@ -1,0 +1,445 @@
+# tigr-viewphone-core / vp_control.tg
+#
+# Control socket, PC -> phone (study section 2.5). All integers big-endian.
+# The first byte of every message is its type.
+#
+# Two halves:
+#   * encoders (`vp_ctl_*`), which append one complete message to a buffer;
+#   * a reader (`vp_ctl_message_len`, `vp_ctl_parse`) that follows the
+#     phone-side parser field by field, so a test can check each encoder
+#     against the layout the phone expects, and a caller can validate a byte
+#     stream before it is written.
+#
+# Layouts were taken from the desktop writer (app/core/src/control.rs:61-110,
+# 137-138; app/core/src/local.rs:1429-1432, 2080-2084, 2184-2186) and the
+# phone reader (ControlMessageReader.java:25-211).
+
+from vp_bytes import vp_put_u8, vp_put_u16be, vp_put_u32be, vp_put_i64be, vp_u16be_at, vp_i16be_at, vp_u32be_at, vp_i32be_at, vp_i64be_at, vp_utf8_append, vp_utf8_len, vp_is_ascii
+
+# --- message types ---------------------------------------------------------
+VP_CTL_INJECT_KEYCODE: int = 0
+VP_CTL_INJECT_TEXT: int = 1
+VP_CTL_INJECT_TOUCH: int = 2
+VP_CTL_INJECT_SCROLL: int = 3
+VP_CTL_BACK_OR_SCREEN_ON: int = 4
+VP_CTL_EXPAND_NOTIFICATIONS: int = 5
+VP_CTL_EXPAND_SETTINGS: int = 6
+VP_CTL_COLLAPSE_PANELS: int = 7
+VP_CTL_GET_CLIPBOARD: int = 8
+VP_CTL_SET_CLIPBOARD: int = 9
+VP_CTL_SET_DISPLAY_POWER: int = 10
+VP_CTL_ROTATE_DEVICE: int = 11
+VP_CTL_UHID_CREATE: int = 12
+VP_CTL_UHID_INPUT: int = 13
+VP_CTL_UHID_DESTROY: int = 14
+VP_CTL_OPEN_HARD_KEYBOARD_SETTINGS: int = 15
+VP_CTL_START_APP: int = 16
+VP_CTL_RESET_VIDEO: int = 17
+VP_CTL_CAMERA_SET_TORCH: int = 18
+VP_CTL_CAMERA_ZOOM_IN: int = 19
+VP_CTL_CAMERA_ZOOM_OUT: int = 20
+VP_CTL_RESIZE_DISPLAY: int = 21
+VP_CTL_SCAN_FILE: int = 22
+# Additions of the fork the app talks to.
+VP_CTL_CHANGE_VIDEO_SETTINGS: int = 100
+VP_CTL_REQUEST_SYNC_FRAME: int = 101
+VP_CTL_SET_BITRATE: int = 102
+
+# --- touch / key actions (Android MotionEvent / KeyEvent) -------------------
+VP_ACTION_DOWN: int = 0
+VP_ACTION_UP: int = 1
+VP_ACTION_MOVE: int = 2
+VP_ACTION_CANCEL: int = 3
+
+# Pointer id the app uses for the mouse / a generic finger.
+VP_POINTER_GENERIC_FINGER: int = -2
+
+# --- limits ------------------------------------------------------------------
+# Phone reader: one message is at most 256 KiB; injected text at most 300
+# characters; clipboard text at most the message size minus its 14-byte head.
+VP_CTL_MESSAGE_MAX: int = 262144
+VP_CTL_INJECT_TEXT_MAX: int = 300
+VP_CTL_CLIPBOARD_TEXT_MAX: int = 262130
+
+VP_CTL_TOUCH_LEN: int = 32
+VP_CTL_KEYCODE_LEN: int = 14
+VP_CTL_SCROLL_LEN: int = 21
+
+# --- encoders ----------------------------------------------------------------
+
+def vp_ctl_keycode(out: list[int], action: int, keycode: int, repeat: int, meta_state: int) -> None:
+    """Type 0, 14 bytes: u8 action | i32 keycode | i32 repeat | i32 meta."""
+    vp_put_u8(out, VP_CTL_INJECT_KEYCODE)
+    vp_put_u8(out, action)
+    vp_put_u32be(out, keycode)
+    vp_put_u32be(out, repeat)
+    vp_put_u32be(out, meta_state)
+
+def vp_ctl_press(out: list[int], keycode: int) -> None:
+    """Key down followed by key up (two type-0 messages, repeat 0, meta 0)."""
+    vp_ctl_keycode(out, VP_ACTION_DOWN, keycode, 0, 0)
+    vp_ctl_keycode(out, VP_ACTION_UP, keycode, 0, 0)
+
+def vp_ctl_text(out: list[int], text: str) -> None:
+    """Type 1, 5+n bytes: u32 byte length | UTF-8. No policy is applied here;
+    see `vp_ctl_text_or_clipboard` for what the app sends."""
+    vp_put_u8(out, VP_CTL_INJECT_TEXT)
+    vp_put_u32be(out, vp_utf8_len(text))
+    vp_utf8_append(out, text)
+
+def vp_ctl_touch(out: list[int], action: int, pointer_id: int, x: int, y: int, frame_w: int, frame_h: int, pressure: int, action_button: int, buttons: int) -> None:
+    """Type 2, 32 bytes: u8 action | i64 pointer id | i32 x | i32 y |
+    u16 frame width | u16 frame height | u16 pressure | i32 action button |
+    i32 buttons. `pressure` is the raw u16 fixed-point value (0xffff = 1.0)."""
+    vp_put_u8(out, VP_CTL_INJECT_TOUCH)
+    vp_put_u8(out, action)
+    vp_put_i64be(out, pointer_id)
+    vp_put_u32be(out, x)
+    vp_put_u32be(out, y)
+    vp_put_u16be(out, frame_w)
+    vp_put_u16be(out, frame_h)
+    vp_put_u16be(out, pressure)
+    vp_put_u32be(out, action_button)
+    vp_put_u32be(out, buttons)
+
+def vp_clamp01(v: float) -> float:
+    """Clamp to [0, 1]."""
+    if v < 0.0:
+        return 0.0
+    if v > 1.0:
+        return 1.0
+    return v
+
+def vp_ctl_touch_norm(out: list[int], action: int, pointer_id: int, xn: float, yn: float, session_w: int, session_h: int) -> bool:
+    """The app's touch rule (control.rs:61-76): normalized frame coordinates
+    are clamped to [0, 1], multiplied by the current video session size and
+    truncated; the same size goes into the message; pressure is 0 on UP and
+    0xffff otherwise; action button and buttons are 0. Returns False and
+    writes nothing while there is no video session (size 0)."""
+    if session_w <= 0 or session_h <= 0:
+        return False
+    x = int(vp_clamp01(xn) * float(session_w))
+    y = int(vp_clamp01(yn) * float(session_h))
+    pressure = 0xffff
+    if action == VP_ACTION_UP:
+        pressure = 0
+    vp_ctl_touch(out, action, pointer_id, x, y, session_w, session_h, pressure, 0, 0)
+    return True
+
+def vp_i16_fixed_point(v: float) -> int:
+    """A value in [-1, 1] as signed 16-bit fixed point: v * 2^15, with +1
+    mapped to 0x7fff (the phone decodes 0x7fff as exactly 1)."""
+    if v >= 1.0:
+        return 0x7fff
+    if v <= -1.0:
+        return -0x8000
+    return int(v * 32768.0)
+
+def vp_ctl_scroll(out: list[int], x: int, y: int, frame_w: int, frame_h: int, hscroll: float, vscroll: float, buttons: int) -> None:
+    """Type 3, 21 bytes: i32 x | i32 y | u16 w | u16 h | i16 hscroll |
+    i16 vscroll | i32 buttons. `hscroll` / `vscroll` are in [-16, 16]; the
+    phone multiplies the decoded fixed-point value by 16
+    (ControlMessageReader.java:126-133). The app itself never sends this
+    message (it synthesizes wheel gestures from touches)."""
+    vp_put_u8(out, VP_CTL_INJECT_SCROLL)
+    vp_put_u32be(out, x)
+    vp_put_u32be(out, y)
+    vp_put_u16be(out, frame_w)
+    vp_put_u16be(out, frame_h)
+    vp_put_u16be(out, vp_i16_fixed_point(hscroll / 16.0))
+    vp_put_u16be(out, vp_i16_fixed_point(vscroll / 16.0))
+    vp_put_u32be(out, buttons)
+
+def vp_ctl_back_or_screen_on(out: list[int], action: int) -> None:
+    """Type 4, 2 bytes: u8 action."""
+    vp_put_u8(out, VP_CTL_BACK_OR_SCREEN_ON)
+    vp_put_u8(out, action)
+
+def vp_ctl_expand_notifications(out: list[int]) -> None:
+    """Type 5, 1 byte."""
+    vp_put_u8(out, VP_CTL_EXPAND_NOTIFICATIONS)
+
+def vp_ctl_expand_settings(out: list[int]) -> None:
+    """Type 6, 1 byte."""
+    vp_put_u8(out, VP_CTL_EXPAND_SETTINGS)
+
+def vp_ctl_collapse_panels(out: list[int]) -> None:
+    """Type 7, 1 byte."""
+    vp_put_u8(out, VP_CTL_COLLAPSE_PANELS)
+
+def vp_ctl_panel(out: list[int], which: int) -> None:
+    """The app's panel selector (control.rs:138): 1 -> expand settings,
+    2 -> collapse, anything else -> expand notifications."""
+    if which == 1:
+        vp_ctl_expand_settings(out)
+    elif which == 2:
+        vp_ctl_collapse_panels(out)
+    else:
+        vp_ctl_expand_notifications(out)
+
+def vp_ctl_get_clipboard(out: list[int], copy_key: int) -> None:
+    """Type 8, 2 bytes: u8 copy key (0 none, 1 copy, 2 cut)."""
+    vp_put_u8(out, VP_CTL_GET_CLIPBOARD)
+    vp_put_u8(out, copy_key)
+
+def vp_ctl_set_clipboard(out: list[int], sequence: int, paste: bool, text: str) -> None:
+    """Type 9, 14+n bytes: i64 sequence | u8 paste | u32 byte length | UTF-8.
+    Sequence 0 means "no acknowledgement wanted"."""
+    vp_put_u8(out, VP_CTL_SET_CLIPBOARD)
+    vp_put_i64be(out, sequence)
+    if paste:
+        vp_put_u8(out, 1)
+    else:
+        vp_put_u8(out, 0)
+    vp_put_u32be(out, vp_utf8_len(text))
+    vp_utf8_append(out, text)
+
+def vp_ctl_clipboard_fits(text: str) -> bool:
+    """True when `text` fits the phone reader's clipboard limit."""
+    return vp_utf8_len(text) <= VP_CTL_CLIPBOARD_TEXT_MAX
+
+def vp_ctl_text_or_clipboard(out: list[int], text: str) -> int:
+    """The app's text rule (control.rs:121-124): ASCII text of at most 300
+    bytes is injected (type 1); anything else is put on the clipboard with
+    the paste flag (type 9, sequence 0). Returns the message type written."""
+    if vp_is_ascii(text) and len(text) <= VP_CTL_INJECT_TEXT_MAX:
+        vp_ctl_text(out, text)
+        return VP_CTL_INJECT_TEXT
+    vp_ctl_set_clipboard(out, 0, True, text)
+    return VP_CTL_SET_CLIPBOARD
+
+def vp_ctl_set_display_power(out: list[int], on: bool) -> None:
+    """Type 10, 2 bytes: u8 on."""
+    vp_put_u8(out, VP_CTL_SET_DISPLAY_POWER)
+    if on:
+        vp_put_u8(out, 1)
+    else:
+        vp_put_u8(out, 0)
+
+def vp_ctl_reset_video(out: list[int]) -> None:
+    """Type 17, 1 byte: full encoder restart."""
+    vp_put_u8(out, VP_CTL_RESET_VIDEO)
+
+def vp_ctl_change_video_settings(out: list[int], max_size: int, bit_rate: int, max_fps: int) -> None:
+    """Type 100, 9 bytes: u16 max size | u32 bit rate | u16 max fps. Size and
+    fps saturate at 65535 as in the app (local.rs:2082-2084)."""
+    vp_put_u8(out, VP_CTL_CHANGE_VIDEO_SETTINGS)
+    vp_put_u16be(out, min(max_size, 65535))
+    vp_put_u32be(out, bit_rate)
+    vp_put_u16be(out, min(max_fps, 65535))
+
+def vp_ctl_request_sync_frame(out: list[int]) -> None:
+    """Type 101, 1 byte: keyframe from the running encoder."""
+    vp_put_u8(out, VP_CTL_REQUEST_SYNC_FRAME)
+
+def vp_ctl_set_bitrate(out: list[int], bit_rate: int) -> None:
+    """Type 102, 5 bytes: u32 bit rate, applied to the running encoder."""
+    vp_put_u8(out, VP_CTL_SET_BITRATE)
+    vp_put_u32be(out, bit_rate)
+
+# --- classification used by the input policies ------------------------------
+
+def vp_ctl_is_move(msg: list[int], start: int, end: int) -> bool:
+    """A touch MOVE: type 2, action 2 (local.rs:1526-1528)."""
+    if end - start < 2:
+        return False
+    return msg[start] == VP_CTL_INJECT_TOUCH and msg[start + 1] == VP_ACTION_MOVE
+
+def vp_ctl_has_move_pointer(msg: list[int], start: int, end: int) -> bool:
+    """A touch MOVE long enough to carry its pointer id (devices.rs:255-257).
+    Only such a message may be merged or dropped."""
+    if end - start < 10:
+        return False
+    return msg[start] == VP_CTL_INJECT_TOUCH and msg[start + 1] == VP_ACTION_MOVE
+
+def vp_ctl_pointer_at(msg: list[int], start: int) -> int:
+    """The i64 pointer id of a touch message that starts at `start`."""
+    return vp_i64be_at(msg, start + 2)
+
+def vp_ctl_is_release(msg: list[int], start: int, end: int) -> bool:
+    """A touch UP or key UP (devices.rs:261-263): never dropped."""
+    if end - start < 2:
+        return False
+    if msg[start + 1] != VP_ACTION_UP:
+        return False
+    return msg[start] == VP_CTL_INJECT_KEYCODE or msg[start] == VP_CTL_INJECT_TOUCH
+
+# --- reader (mirror of the phone-side parser) --------------------------------
+
+def vp_ctl_message_len(buf: list[int], start: int, end: int) -> int:
+    """Length of the control message that starts at buf[start].
+    Returns 0 when buf[start..end) does not yet hold the whole message and
+    -1 for a type the phone's reader rejects."""
+    avail = end - start
+    if avail < 1:
+        return 0
+    t = buf[start]
+    fixed = -1
+    if t == VP_CTL_INJECT_KEYCODE:
+        fixed = 14
+    elif t == VP_CTL_INJECT_TOUCH:
+        fixed = 32
+    elif t == VP_CTL_INJECT_SCROLL:
+        fixed = 21
+    elif t == VP_CTL_BACK_OR_SCREEN_ON or t == VP_CTL_GET_CLIPBOARD or t == VP_CTL_SET_DISPLAY_POWER or t == VP_CTL_CAMERA_SET_TORCH:
+        fixed = 2
+    elif t == VP_CTL_EXPAND_NOTIFICATIONS or t == VP_CTL_EXPAND_SETTINGS or t == VP_CTL_COLLAPSE_PANELS or t == VP_CTL_ROTATE_DEVICE or t == VP_CTL_OPEN_HARD_KEYBOARD_SETTINGS or t == VP_CTL_RESET_VIDEO or t == VP_CTL_REQUEST_SYNC_FRAME or t == VP_CTL_CAMERA_ZOOM_IN or t == VP_CTL_CAMERA_ZOOM_OUT:
+        fixed = 1
+    elif t == VP_CTL_UHID_DESTROY:
+        fixed = 3
+    elif t == VP_CTL_RESIZE_DISPLAY or t == VP_CTL_SET_BITRATE:
+        fixed = 5
+    elif t == VP_CTL_CHANGE_VIDEO_SETTINGS:
+        fixed = 9
+    if fixed > 0:
+        if avail < fixed:
+            return 0
+        return fixed
+    if t == VP_CTL_INJECT_TEXT or t == VP_CTL_SCAN_FILE:
+        if avail < 5:
+            return 0
+        total = 5 + vp_u32be_at(buf, start + 1)
+        if avail < total:
+            return 0
+        return total
+    if t == VP_CTL_SET_CLIPBOARD:
+        if avail < 14:
+            return 0
+        total = 14 + vp_u32be_at(buf, start + 10)
+        if avail < total:
+            return 0
+        return total
+    if t == VP_CTL_START_APP:
+        if avail < 2:
+            return 0
+        total = 2 + buf[start + 1]
+        if avail < total:
+            return 0
+        return total
+    if t == VP_CTL_UHID_INPUT:
+        if avail < 5:
+            return 0
+        total = 5 + vp_u16be_at(buf, start + 3)
+        if avail < total:
+            return 0
+        return total
+    if t == VP_CTL_UHID_CREATE:
+        # u16 id | u16 vendor | u16 product | u8 name length + name | u16 data length + data
+        if avail < 8:
+            return 0
+        name_len = buf[start + 7]
+        if avail < 10 + name_len:
+            return 0
+        total = 10 + name_len + vp_u16be_at(buf, start + 8 + name_len)
+        if avail < total:
+            return 0
+        return total
+    return -1
+
+class VpCtlMsg:
+    """Fields of one parsed control message. Only the fields of the parsed
+    type are meaningful; the rest keep their zero value. `text_start` /
+    `text_len` index into the buffer that was parsed."""
+    msg_type: int
+    total_len: int
+    action: int
+    pointer_id: int
+    x: int
+    y: int
+    frame_w: int
+    frame_h: int
+    pressure: int
+    action_button: int
+    buttons: int
+    keycode: int
+    repeat: int
+    meta_state: int
+    hscroll_raw: int
+    vscroll_raw: int
+    sequence: int
+    flag: int
+    text_start: int
+    text_len: int
+    max_size: int
+    bit_rate: int
+    max_fps: int
+
+    def __init__(self, msg_type: int, total_len: int) -> None:
+        self.msg_type = msg_type
+        self.total_len = total_len
+        self.action = 0
+        self.pointer_id = 0
+        self.x = 0
+        self.y = 0
+        self.frame_w = 0
+        self.frame_h = 0
+        self.pressure = 0
+        self.action_button = 0
+        self.buttons = 0
+        self.keycode = 0
+        self.repeat = 0
+        self.meta_state = 0
+        self.hscroll_raw = 0
+        self.vscroll_raw = 0
+        self.sequence = 0
+        self.flag = 0
+        self.text_start = 0
+        self.text_len = 0
+        self.max_size = 0
+        self.bit_rate = 0
+        self.max_fps = 0
+
+def vp_ctl_parse(buf: list[int], start: int, end: int) -> VpCtlMsg:
+    """Parse the message at buf[start], reading the fields in the order the
+    phone's reader does. `total_len` is 0 for an incomplete message and -1
+    for an unknown type (then no other field is set). The UHID, start-app,
+    torch, resize and scan-file messages are framed (their length is known)
+    but their fields are not broken out: the app does not send them."""
+    total = vp_ctl_message_len(buf, start, end)
+    if total <= 0:
+        return VpCtlMsg(-1, total)
+    t = buf[start]
+    m = VpCtlMsg(t, total)
+    p = start + 1
+    if t == VP_CTL_INJECT_KEYCODE:
+        m.action = buf[p]
+        m.keycode = vp_i32be_at(buf, p + 1)
+        m.repeat = vp_i32be_at(buf, p + 5)
+        m.meta_state = vp_i32be_at(buf, p + 9)
+    elif t == VP_CTL_INJECT_TEXT:
+        m.text_len = vp_u32be_at(buf, p)
+        m.text_start = p + 4
+    elif t == VP_CTL_INJECT_TOUCH:
+        m.action = buf[p]
+        m.pointer_id = vp_i64be_at(buf, p + 1)
+        m.x = vp_i32be_at(buf, p + 9)
+        m.y = vp_i32be_at(buf, p + 13)
+        m.frame_w = vp_u16be_at(buf, p + 17)
+        m.frame_h = vp_u16be_at(buf, p + 19)
+        m.pressure = vp_u16be_at(buf, p + 21)
+        m.action_button = vp_i32be_at(buf, p + 23)
+        m.buttons = vp_i32be_at(buf, p + 27)
+    elif t == VP_CTL_INJECT_SCROLL:
+        m.x = vp_i32be_at(buf, p)
+        m.y = vp_i32be_at(buf, p + 4)
+        m.frame_w = vp_u16be_at(buf, p + 8)
+        m.frame_h = vp_u16be_at(buf, p + 10)
+        m.hscroll_raw = vp_i16be_at(buf, p + 12)
+        m.vscroll_raw = vp_i16be_at(buf, p + 14)
+        m.buttons = vp_i32be_at(buf, p + 16)
+    elif t == VP_CTL_BACK_OR_SCREEN_ON:
+        m.action = buf[p]
+    elif t == VP_CTL_GET_CLIPBOARD or t == VP_CTL_SET_DISPLAY_POWER:
+        m.flag = buf[p]
+    elif t == VP_CTL_SET_CLIPBOARD:
+        m.sequence = vp_i64be_at(buf, p)
+        m.flag = buf[p + 8]
+        m.text_len = vp_u32be_at(buf, p + 9)
+        m.text_start = p + 13
+    elif t == VP_CTL_CHANGE_VIDEO_SETTINGS:
+        m.max_size = vp_u16be_at(buf, p)
+        m.bit_rate = vp_u32be_at(buf, p + 2)
+        m.max_fps = vp_u16be_at(buf, p + 6)
+    elif t == VP_CTL_SET_BITRATE:
+        m.bit_rate = vp_u32be_at(buf, p)
+    return m

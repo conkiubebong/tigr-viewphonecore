@@ -1,0 +1,334 @@
+# tigr-viewphone-core / vp_lane.tg
+#
+# Input path policies (study sections 3.x "input lane" and 2.5):
+#
+#   VpInputLane     the per-phone queue of control messages with MOVE
+#                   coalescing, the soft cap for MOVEs and the hard cap that
+#                   never evicts anything but MOVEs (devices.rs:404-460)
+#   VpMsgList       a plain list of byte messages (helper container)
+#   vp_writer_take  what the socket writer sends for the next queued command:
+#                   consecutive MOVEs collapse to the newest per pointer
+#                   (local.rs:2208-2232)
+#   vp_stream_admit the bounded command channel in front of the writer
+#                   (local.rs:1585, 1604-1612)
+#   vp_write_retry_delay   retry rule of one control write (local.rs:1538-1555)
+#
+# A control message is a byte range (data, start, end). A "MOVE" is a touch
+# event (type 2) with action 2; it has a pointer id when it is at least 10
+# bytes long. Messages are copied into the queue's own storage, so the caller
+# keeps ownership of what it passes in.
+
+from vp_bytes import vp_append_range
+from vp_control import vp_ctl_is_move, vp_ctl_has_move_pointer, vp_ctl_pointer_at
+
+VP_LANE_SOFT_CAP: int = 256
+VP_LANE_HARD_CAP: int = 2048
+# Capacity of the command channel between the lane pump and the socket writer.
+VP_STREAM_CHANNEL_CAP: int = 256
+
+VP_LANE_EMPTY: int = -1
+VP_LANE_INPUT: int = 0
+VP_LANE_PING: int = 1
+
+VP_ADMIT_QUEUE: int = 0
+VP_ADMIT_DROP: int = 1
+VP_ADMIT_WAIT: int = 2
+
+VP_WRITE_DEADLINE_MS: int = 2000
+VP_WRITE_ATTEMPTS: int = 3
+
+class VpMsgList:
+    """A list of byte messages. Message `i` is
+    m_bytes[m_off[i] .. m_off[i] + m_len[i])."""
+    m_off: list[int]
+    m_len: list[int]
+    m_bytes: list[int]
+
+    def __init__(self) -> None:
+        self.m_off = []
+        self.m_len = []
+        self.m_bytes = []
+
+    def count(self) -> int:
+        """Number of messages."""
+        return len(self.m_off)
+
+    def add(self, msg: list[int], start: int, end: int) -> None:
+        """Append a copy of msg[start..end)."""
+        self.m_off.append(len(self.m_bytes))
+        self.m_len.append(end - start)
+        vp_append_range(self.m_bytes, msg, start, end)
+
+    def copy(self, i: int, out: list[int]) -> None:
+        """Append message `i` to `out`."""
+        vp_append_range(out, self.m_bytes, self.m_off[i], self.m_off[i] + self.m_len[i])
+
+    def is_move(self, i: int) -> bool:
+        """True when message `i` is a touch MOVE."""
+        return vp_ctl_is_move(self.m_bytes, self.m_off[i], self.m_off[i] + self.m_len[i])
+
+    def has_pointer(self, i: int) -> bool:
+        """True when message `i` is a MOVE long enough to carry a pointer id."""
+        return vp_ctl_has_move_pointer(self.m_bytes, self.m_off[i], self.m_off[i] + self.m_len[i])
+
+    def pointer(self, i: int) -> int:
+        """Pointer id of MOVE `i` (call only when `has_pointer(i)`)."""
+        return vp_ctl_pointer_at(self.m_bytes, self.m_off[i])
+
+class VpInputLane:
+    """Queue of control messages (and pings) waiting to go to one phone.
+
+    Rules, in the order the app applies them when an input arrives:
+      1. A MOVE with a pointer id removes every queued MOVE of the same
+         pointer (wherever it sits in the queue), then is itself dropped when
+         `soft_cap` or more entries are still queued.
+      2. While `hard_cap` or more entries are queued, the oldest queued MOVE
+         is removed. When no MOVE is left nothing is removed: presses,
+         releases, keys, text and pings are never evicted, so the queue may
+         grow past `hard_cap`.
+      3. The input is appended.
+    A ping applies rule 2 and is appended.
+
+    Note on rule 1: at the soft cap the newest MOVE is dropped after the
+    older MOVE of that pointer was already removed, so that pointer has no
+    queued position at all until its next event. This is the app's behaviour
+    and is kept.
+
+    Counters: `replaced` (older MOVEs removed by rule 1), `dropped` (MOVEs
+    refused by rule 1), `evicted` (MOVEs removed by rule 2)."""
+    soft_cap: int
+    hard_cap: int
+    e_kind: list[int]
+    e_move: list[bool]
+    e_ptr: list[int]
+    e_live: list[bool]
+    e_off: list[int]
+    e_len: list[int]
+    e_id: list[int]
+    arena: list[int]
+    head: int
+    live: int
+    replaced: int
+    dropped: int
+    evicted: int
+    ping_seq: int
+    popped_id: int
+
+    def __init__(self, soft_cap: int, hard_cap: int) -> None:
+        self.soft_cap = soft_cap
+        self.hard_cap = hard_cap
+        self.e_kind = []
+        self.e_move = []
+        self.e_ptr = []
+        self.e_live = []
+        self.e_off = []
+        self.e_len = []
+        self.e_id = []
+        self.arena = []
+        self.head = 0
+        self.live = 0
+        self.replaced = 0
+        self.dropped = 0
+        self.evicted = 0
+        self.ping_seq = 0
+        self.popped_id = 0
+
+    def length(self) -> int:
+        """Entries waiting (inputs and pings)."""
+        return self.live
+
+    def moves_waiting(self) -> int:
+        """Queued MOVEs that carry a pointer id."""
+        c = 0
+        i = self.head
+        n = len(self.e_kind)
+        while i < n:
+            if self.e_live[i] and self.e_move[i]:
+                c = c + 1
+            i = i + 1
+        return c
+
+    def make_room(self) -> None:
+        """Internal: rule 2 (hard cap)."""
+        while self.live >= self.hard_cap:
+            found = -1
+            i = self.head
+            n = len(self.e_kind)
+            while i < n and found < 0:
+                if self.e_live[i] and self.e_move[i]:
+                    found = i
+                i = i + 1
+            if found < 0:
+                break
+            self.e_live[found] = False
+            self.live = self.live - 1
+            self.evicted = self.evicted + 1
+
+    def append_entry(self, kind: int, is_mv: bool, ptr: int, msg: list[int], start: int, end: int, ident: int) -> None:
+        """Internal: append one entry (copies the bytes)."""
+        self.e_kind.append(kind)
+        self.e_move.append(is_mv)
+        self.e_ptr.append(ptr)
+        self.e_live.append(True)
+        self.e_off.append(len(self.arena))
+        self.e_len.append(end - start)
+        self.e_id.append(ident)
+        vp_append_range(self.arena, msg, start, end)
+        self.live = self.live + 1
+
+    def push_input(self, msg: list[int], start: int, end: int) -> bool:
+        """Queue the control message msg[start..end). False when it was a
+        MOVE refused at the soft cap."""
+        is_mv = vp_ctl_has_move_pointer(msg, start, end)
+        ptr = 0
+        if is_mv:
+            ptr = vp_ctl_pointer_at(msg, start)
+            i = self.head
+            n = len(self.e_kind)
+            while i < n:
+                if self.e_live[i] and self.e_move[i] and self.e_ptr[i] == ptr:
+                    self.e_live[i] = False
+                    self.live = self.live - 1
+                    self.replaced = self.replaced + 1
+                i = i + 1
+            if self.live >= self.soft_cap:
+                self.dropped = self.dropped + 1
+                return False
+        self.make_room()
+        self.append_entry(VP_LANE_INPUT, is_mv, ptr, msg, start, end, 0)
+        return True
+
+    def push_ping(self) -> int:
+        """Queue a ping behind everything already queued; returns its id. The
+        ping comes out of `pop` when every earlier input has been handed on."""
+        ident = self.ping_seq
+        self.ping_seq = self.ping_seq + 1
+        self.make_room()
+        none: list[int] = []
+        self.append_entry(VP_LANE_PING, False, 0, none, 0, 0, ident)
+        return ident
+
+    def compact(self) -> None:
+        """Internal: drop the storage of entries that left the queue."""
+        n = len(self.e_kind)
+        k_kind: list[int] = []
+        k_move: list[bool] = []
+        k_ptr: list[int] = []
+        k_live: list[bool] = []
+        k_off: list[int] = []
+        k_len: list[int] = []
+        k_id: list[int] = []
+        k_arena: list[int] = []
+        i = self.head
+        while i < n:
+            if self.e_live[i]:
+                k_kind.append(self.e_kind[i])
+                k_move.append(self.e_move[i])
+                k_ptr.append(self.e_ptr[i])
+                k_live.append(True)
+                k_off.append(len(k_arena))
+                k_len.append(self.e_len[i])
+                k_id.append(self.e_id[i])
+                vp_append_range(k_arena, self.arena, self.e_off[i], self.e_off[i] + self.e_len[i])
+            i = i + 1
+        self.e_kind = k_kind
+        self.e_move = k_move
+        self.e_ptr = k_ptr
+        self.e_live = k_live
+        self.e_off = k_off
+        self.e_len = k_len
+        self.e_id = k_id
+        self.arena = k_arena
+        self.head = 0
+
+    def pop(self, out: list[int]) -> int:
+        """Take the oldest entry. Returns VP_LANE_EMPTY, VP_LANE_INPUT (its
+        bytes are appended to `out`) or VP_LANE_PING (its id is in
+        `popped_id`)."""
+        n = len(self.e_kind)
+        while self.head < n and not self.e_live[self.head]:
+            self.head = self.head + 1
+        if self.head >= n:
+            if n > 0:
+                self.compact()
+            return VP_LANE_EMPTY
+        i = self.head
+        kind = self.e_kind[i]
+        self.popped_id = self.e_id[i]
+        vp_append_range(out, self.arena, self.e_off[i], self.e_off[i] + self.e_len[i])
+        self.e_live[i] = False
+        self.live = self.live - 1
+        self.head = i + 1
+        if self.live == 0 or (self.head >= 512 and self.head * 2 >= n):
+            self.compact()
+        return kind
+
+# --- socket writer ----------------------------------------------------------------
+
+def vp_writer_take(q: VpMsgList, first: int, out: VpMsgList) -> int:
+    """What the control-socket writer sends for the queued command
+    q[first], appended to `out`; returns how many commands of `q` were
+    consumed (0 when `first` is past the end).
+
+    A command that is not a MOVE is sent as it is. A MOVE swallows the MOVEs
+    queued directly behind it: for each pointer only the newest position is
+    kept, in the place where that pointer first appeared; a MOVE too short to
+    carry a pointer id is kept as it is. The first command that is not a MOVE
+    ends the batch and stays queued, so a press or release is never sent
+    ahead of an earlier position."""
+    n = q.count()
+    if first >= n:
+        return 0
+    if not q.is_move(first):
+        out.add(q.m_bytes, q.m_off[first], q.m_off[first] + q.m_len[first])
+        return 1
+    latest: list[int] = [first]
+    i = first + 1
+    while i < n and q.is_move(i):
+        slot = -1
+        if q.has_pointer(i):
+            p = q.pointer(i)
+            k = 0
+            while k < len(latest) and slot < 0:
+                j = latest[k]
+                if q.has_pointer(j):
+                    pj = q.pointer(j)
+                    if pj == p:
+                        slot = k
+                k = k + 1
+        if slot >= 0:
+            latest[slot] = i
+        else:
+            latest.append(i)
+        i = i + 1
+    k2 = 0
+    while k2 < len(latest):
+        j2 = latest[k2]
+        out.add(q.m_bytes, q.m_off[j2], q.m_off[j2] + q.m_len[j2])
+        k2 = k2 + 1
+    return i - first
+
+def vp_stream_admit(queued: int, is_move: bool) -> int:
+    """Admission to the bounded command channel in front of the writer
+    (`queued` commands are in it, capacity 256): room -> VP_ADMIT_QUEUE; full
+    and the command is a MOVE -> VP_ADMIT_DROP (a newer position follows);
+    full and anything else -> VP_ADMIT_WAIT (the sender waits; a lost release
+    would leave a finger or key held down on the phone)."""
+    if queued < VP_STREAM_CHANNEL_CAP:
+        return VP_ADMIT_QUEUE
+    if is_move:
+        return VP_ADMIT_DROP
+    return VP_ADMIT_WAIT
+
+def vp_write_retry_delay(attempt: int, timed_out: bool) -> int:
+    """After control write number `attempt` (0, 1, 2) failed: the pause in ms
+    before trying again, or -1 when the stream must be rebuilt.
+
+    Each write gets 2 s. A write that timed out may have left half a message
+    on the socket, so it is never retried. A write that failed outright is
+    retried after 40 ms, then 80 ms; the third failure is final."""
+    if timed_out:
+        return -1
+    if attempt >= VP_WRITE_ATTEMPTS - 1:
+        return -1
+    return 40 * (attempt + 1)

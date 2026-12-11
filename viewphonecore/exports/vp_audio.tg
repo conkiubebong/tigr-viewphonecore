@@ -1,0 +1,4 @@
+# Compatibility entry for vp_audio.
+from vp_bytes import vp_put_u32be, vp_u32be_at, vp_append_range
+from viewphonecore.media.vp_audio import VP_AUDIO_CODEC_RAW, VP_AUDIO_MAX_PACKET, VP_AUDIO_SAMPLE_RATE, VP_AUDIO_CHANNELS, VP_AUDIO_BYTES_PER_FRAME, VP_AUDIO_BACKLOG_MS, VP_AST_CODEC, VP_AST_HEADER
+from viewphonecore.media.vp_audio import VP_AST_PAYLOAD, VP_AST_DISABLED, VP_AST_FAILED, VpAudioDemux, vp_aud_put_codec, vp_aud_put_packet, vp_audio_backlog_limit, vp_audio_backlog_drop

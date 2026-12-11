@@ -1,0 +1,98 @@
+# tigr-viewphone-core / vp_testkit.tg
+#
+# Minimal check counter shared by the test_*.tg scripts. A test creates one
+# VpT, calls the eq_* methods and ends with `finish`, which prints
+# `<name>: passed=N failed=M` and stops the process with a failed assertion
+# (exit status 70) when M is not 0. A failed assertion is used instead of
+# `sys.exit` because the compiler this was first written against ignored
+# `sys.exit`; both give a non-zero exit status with the current one.
+#
+# Failures print `FAIL <check>: got=... want=...`; passes are silent so the
+# output stays readable (set `verbose` to see every check).
+
+from hexcodec import bytes_to_hex
+
+class VpT:
+    name: str
+    passed: int
+    failed: int
+    verbose: bool
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.passed = 0
+        self.failed = 0
+        self.verbose = False
+
+    def ok(self, check: str, cond: bool) -> None:
+        """Record one boolean check."""
+        if cond:
+            self.passed = self.passed + 1
+            if self.verbose:
+                print("PASS " + check)
+        else:
+            self.failed = self.failed + 1
+            print("FAIL " + check)
+
+    def eq_int(self, check: str, got: int, want: int) -> None:
+        """Record got == want for integers."""
+        if got == want:
+            self.passed = self.passed + 1
+            if self.verbose:
+                print("PASS " + check + ": " + str(got))
+        else:
+            self.failed = self.failed + 1
+            print("FAIL " + check + ": got=" + str(got) + " want=" + str(want))
+
+    def eq_bool(self, check: str, got: bool, want: bool) -> None:
+        """Record got == want for booleans."""
+        if got == want:
+            self.passed = self.passed + 1
+            if self.verbose:
+                print("PASS " + check + ": " + str(got))
+        else:
+            self.failed = self.failed + 1
+            print("FAIL " + check + ": got=" + str(got) + " want=" + str(want))
+
+    def eq_str(self, check: str, got: str, want: str) -> None:
+        """Record got == want for strings."""
+        if got == want:
+            self.passed = self.passed + 1
+            if self.verbose:
+                print("PASS " + check + ": " + got)
+        else:
+            self.failed = self.failed + 1
+            print("FAIL " + check + ": got=" + got + " want=" + want)
+
+    def eq_hex(self, check: str, got: list[int], want_hex: str) -> None:
+        """Record that the byte buffer `got` equals the lowercase hex text."""
+        g = bytes_to_hex(got)
+        if g == want_hex:
+            self.passed = self.passed + 1
+            if self.verbose:
+                print("PASS " + check + ": " + g)
+        else:
+            self.failed = self.failed + 1
+            print("FAIL " + check + ": got=" + g + " want=" + want_hex)
+
+    def near(self, check: str, got: float, want: float, tol: float) -> None:
+        """Record |got - want| <= tol for floats."""
+        d = got - want
+        if d < 0.0:
+            d = 0.0 - d
+        if d <= tol:
+            self.passed = self.passed + 1
+            if self.verbose:
+                print("PASS " + check + ": " + str(got))
+        else:
+            self.failed = self.failed + 1
+            print("FAIL " + check + ": got=" + str(got) + " want=" + str(want))
+
+    def skip(self, what: str) -> None:
+        """Print a visible SKIP line (not counted as pass or fail)."""
+        print("SKIP " + what)
+
+    def finish(self) -> None:
+        """Print the summary line and fail the process when a check failed."""
+        print(self.name + ": passed=" + str(self.passed) + " failed=" + str(self.failed))
+        assert self.failed == 0, "test failures"

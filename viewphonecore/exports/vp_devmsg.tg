@@ -1,0 +1,5 @@
+# Compatibility entry for vp_devmsg.
+from vp_bytes import vp_put_u8, vp_put_u16be, vp_put_u32be, vp_put_i64be, vp_u16be_at, vp_u32be_at, vp_i64be_at, vp_append_range, vp_utf8_append, vp_utf8_len, vp_utf8_decode_lossy
+from viewphonecore.protocol.vp_devmsg import VP_DEV_CLIPBOARD, VP_DEV_ACK_CLIPBOARD, VP_DEV_UHID_OUTPUT, VP_DEV_CONTROL_LOCK, VP_DEV_CLIPBOARD_MAX, VP_CONTROL_LOCK_TTL_MS, VP_DST_TYPE, VP_DST_CLIP_LEN
+from viewphonecore.protocol.vp_devmsg import VP_DST_CLIP_DATA, VP_DST_ACK, VP_DST_UHID_HEAD, VP_DST_UHID_DATA, VP_DST_LOCK, VP_DST_FAILED, VpDeviceMsgParser, vp_dev_put_clipboard
+from viewphonecore.protocol.vp_devmsg import vp_dev_put_ack, vp_dev_put_uhid_output, vp_dev_put_control_lock, vp_control_locked

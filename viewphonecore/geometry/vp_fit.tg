@@ -1,0 +1,246 @@
+# tigr-viewphone-core / vp_fit.tg
+#
+# "Fit" mode (study section 3, "fit ladder and bitrate formula"): the phone
+# encodes thumbnails at the size the tiles really have on screen. Reference:
+# app/native/src/fit.rs (ladder, bit-rate formula, settle/refresh timing) and
+# app/native/src/prefs.rs:17-35, 632-652 (quality tables, thumbnail spec).
+#
+#   vp_stream_step     size ladder 240..2560: small window changes stay on
+#                      the same step, so the encoder is not restarted
+#   vp_fit_bitrate     bits per second for a picture of that size
+#   vp_thumb_spec      thumbnail size / fps / bit-rate ceiling for a quality
+#   VpFitSync          when the wanted tiers are (re)sent: 1.5 s after the
+#                      measured size stopped changing, and every 60 s
+#
+# The app computes the bit rate in 32-bit floats; this module uses Tigr's
+# 64-bit floats. The result can differ by 1 bit/s when the exact product
+# ends in .5; it is the same after the floor/ceiling for every case tested.
+
+VP_FIT_STEPS: list[int] = [240, 320, 400, 480, 560, 640, 720, 800, 960, 1080, 1280, 1440, 1600, 1920, 2240, 2560]
+
+VP_FIT_SETTLE_MS: int = 1500
+VP_FIT_REFRESH_MS: int = 60000
+VP_FIT_THUMB_FLOOR: int = 40000
+VP_FIT_TILE_STEP_MAX: int = 1600
+VP_FIT_DEFAULT_THUMB: int = 264
+
+# Thumbnail quality levels (low, medium, high, ultra) and fps choices.
+VP_QUALITY_BPS: list[int] = [150000, 400000, 800000, 1200000]
+VP_QUALITY_FPS_CAP: list[int] = [5, 10, 15, 15]
+VP_SMALL_FPS: list[int] = [2, 5, 10, 15]
+VP_LARGE_FPS: list[int] = [15, 24, 30, 60]
+
+VP_FIT_NONE: int = 0
+VP_FIT_REQUEST: int = 1
+VP_FIT_DROP: int = 2
+
+def vp_round_pos(x: float) -> int:
+    """Nearest integer of a non-negative number (halves go up)."""
+    if x <= 0.0:
+        return 0
+    return int(x + 0.5)
+
+def vp_stream_step(px: int, max_px: int) -> int:
+    """The first ladder step that is at least `px` (the last step when none
+    is), but never more than `max_px`."""
+    step = VP_FIT_STEPS[len(VP_FIT_STEPS) - 1]
+    i = 0
+    while i < len(VP_FIT_STEPS):
+        if VP_FIT_STEPS[i] >= px:
+            step = VP_FIT_STEPS[i]
+            break
+        i = i + 1
+    if step > max_px:
+        return max_px
+    return step
+
+def vp_default_ratio() -> float:
+    """Short side / long side of an ordinary phone screen: 1080 / 2340."""
+    return 1080.0 / 2340.0
+
+def vp_screen_ratio(res_enabled: bool, w: int, h: int) -> float:
+    """Short / long side from the configured phone resolution, or the
+    default when none is configured."""
+    if res_enabled and w > 0 and h > 0:
+        if w < h:
+            return float(w) / float(h)
+        return float(h) / float(w)
+    return vp_default_ratio()
+
+def vp_dpr(pixels_per_point: float) -> float:
+    """Device pixel ratio used for sizes: limited to 1..2 (a 3x display does
+    not get more than 2x the pixels)."""
+    if pixels_per_point < 1.0:
+        return 1.0
+    if pixels_per_point > 2.0:
+        return 2.0
+    return pixels_per_point
+
+def vp_phys(long_points: float, pixels_per_point: float) -> int:
+    """Long side in logical points -> physical pixels."""
+    return vp_round_pos(long_points * vp_dpr(pixels_per_point))
+
+def vp_fit_bitrate(long_px: int, ratio: float, fps: int, bpp: float, floor: int, chosen: int) -> int:
+    """Bit rate for a picture whose long side is `long_px` and whose short
+    side is `ratio` times that: long * long * ratio * max(fps, 1) * bpp,
+    rounded, not below `floor`, not above `chosen`."""
+    f = fps
+    if f < 1:
+        f = 1
+    need = vp_round_pos(float(long_px) * float(long_px) * ratio * float(f) * bpp)
+    if need < floor:
+        need = floor
+    if need > chosen:
+        return chosen
+    return need
+
+def vp_quality_res_scale(q: int) -> float:
+    """Resolution factor of quality level `q` (0..3)."""
+    if q <= 0:
+        return 0.5
+    if q == 1:
+        return 0.7
+    if q == 2:
+        return 0.85
+    return 1.0
+
+def vp_tile_bpp(q: int) -> float:
+    """Bits per pixel per frame of quality level `q` (0..3)."""
+    if q <= 0:
+        return 0.08
+    if q == 1:
+        return 0.31
+    if q == 2:
+        return 0.3
+    return 0.55
+
+class VpThumbSpec:
+    """Thumbnail stream for a quality setting: long side, fps, the chosen
+    bit rate (a ceiling in fit mode) and bits per pixel per frame."""
+    long_px: int
+    fps: int
+    ceil_bps: int
+    bpp: float
+
+    def __init__(self, long_px: int, fps: int, ceil_bps: int, bpp: float) -> None:
+        self.long_px = long_px
+        self.fps = fps
+        self.ceil_bps = ceil_bps
+        self.bpp = bpp
+
+def vp_thumb_spec(quality_idx: int, small_fps_idx: int, base_long: int, ratio: float) -> VpThumbSpec:
+    """Quality pulls fps and resolution along: fps is the chosen small-view
+    fps but not above the quality's cap; the long side is `base_long` times
+    the quality's factor, but the short side never goes below 192 pixels
+    (long side 416 for the default ratio)."""
+    q = quality_idx
+    if q > 3:
+        q = 3
+    if q < 0:
+        q = 0
+    fi = small_fps_idx
+    if fi > 3:
+        fi = 3
+    if fi < 0:
+        fi = 0
+    fps = VP_SMALL_FPS[fi]
+    if fps > VP_QUALITY_FPS_CAP[q]:
+        fps = VP_QUALITY_FPS_CAP[q]
+    min_long = 416
+    if ratio > 0.0:
+        min_long = vp_round_pos(192.0 / ratio)
+    long_px = vp_round_pos(float(base_long) * vp_quality_res_scale(q))
+    if long_px < min_long:
+        long_px = min_long
+    return VpThumbSpec(long_px, fps, VP_QUALITY_BPS[q], vp_tile_bpp(q))
+
+class VpFitSync:
+    """Decides when this window's tier request is sent.
+
+    Set `tile` to the long side (physical pixels) of the biggest tile drawn
+    in this frame (0 = none measured), then call `tick` once per frame. It
+    returns:
+      VP_FIT_NONE     nothing to do
+      VP_FIT_REQUEST  send a tier request with `req_thumb_size`,
+                      `req_thumb_rate`, `req_thumb_fps`, the focus tier that
+                      was passed in, and fit = True
+      VP_FIT_DROP     fit mode was switched off: withdraw the request
+    Timing: a request goes out when the wanted sizes have been the same for
+    1.5 s and something differs from what was sent; and again every 60 s
+    (requests expire after 150 s on the other side). The large view's tier
+    is the configured one; only the thumbnail follows the measured size."""
+    tile: int
+    has_pending: bool
+    pend_thumb: int
+    pend_focus: int
+    pending_ms: int
+    has_sent: bool
+    sent_thumb: int
+    sent_focus: int
+    sent_ms: int
+    sent_focus_rate: int
+    sent_focus_fps: int
+    sent_fps: int
+    sent_ceil: int
+    sent_bpp: float
+    req_thumb_size: int
+    req_thumb_rate: int
+    req_thumb_fps: int
+
+    def __init__(self) -> None:
+        self.tile = 0
+        self.has_pending = False
+        self.pend_thumb = 0
+        self.pend_focus = 0
+        self.pending_ms = 0
+        self.has_sent = False
+        self.sent_thumb = 0
+        self.sent_focus = 0
+        self.sent_ms = 0
+        self.sent_focus_rate = 0
+        self.sent_focus_fps = 0
+        self.sent_fps = 0
+        self.sent_ceil = 0
+        self.sent_bpp = 0.0
+        self.req_thumb_size = 0
+        self.req_thumb_rate = 0
+        self.req_thumb_fps = 0
+
+    def tick(self, now_ms: int, on: bool, focus_size: int, focus_rate: int, focus_fps: int, quality_idx: int, small_fps_idx: int, ratio: float) -> int:
+        """One frame of the window; see the class comment."""
+        if not on:
+            self.has_pending = False
+            if self.has_sent:
+                self.has_sent = False
+                return VP_FIT_DROP
+            return VP_FIT_NONE
+        base = VP_FIT_DEFAULT_THUMB
+        if self.tile > 0:
+            base = vp_stream_step(self.tile, VP_FIT_TILE_STEP_MAX)
+        spec = vp_thumb_spec(quality_idx, small_fps_idx, base, ratio)
+        thumb = spec.long_px
+        if not (self.has_pending and self.pend_thumb == thumb and self.pend_focus == focus_size):
+            self.has_pending = True
+            self.pend_thumb = thumb
+            self.pend_focus = focus_size
+            self.pending_ms = now_ms
+        settled = now_ms - self.pending_ms >= VP_FIT_SETTLE_MS
+        due = settled
+        if self.has_sent:
+            differs = self.sent_thumb != thumb or self.sent_focus != focus_size or self.sent_focus_rate != focus_rate or self.sent_focus_fps != focus_fps or self.sent_fps != spec.fps or self.sent_ceil != spec.ceil_bps or self.sent_bpp != spec.bpp
+            due = (differs and settled) or now_ms - self.sent_ms >= VP_FIT_REFRESH_MS
+        if not due:
+            return VP_FIT_NONE
+        self.req_thumb_size = thumb
+        self.req_thumb_rate = vp_fit_bitrate(thumb, ratio, spec.fps, spec.bpp, VP_FIT_THUMB_FLOOR, spec.ceil_bps)
+        self.req_thumb_fps = spec.fps
+        self.has_sent = True
+        self.sent_thumb = thumb
+        self.sent_focus = focus_size
+        self.sent_ms = now_ms
+        self.sent_focus_rate = focus_rate
+        self.sent_focus_fps = focus_fps
+        self.sent_fps = spec.fps
+        self.sent_ceil = spec.ceil_bps
+        self.sent_bpp = spec.bpp
+        return VP_FIT_REQUEST

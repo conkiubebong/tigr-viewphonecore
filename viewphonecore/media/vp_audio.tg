@@ -1,0 +1,168 @@
+# tigr-viewphone-core / vp_audio.tg
+#
+# Audio socket, phone -> PC (study section 2.4), all big-endian:
+#
+#   once     : u32 codec id   0x00726177 = raw PCM; 0 = the phone cannot
+#                             capture audio (stream disabled, not an error);
+#                             1 = configuration error on the phone
+#   repeated : u64 pts/flags | u32 size | payload
+#              payload = PCM s16le, 48 kHz, stereo; a packet with the config
+#              flag (bit 62) is skipped; size above 1 MiB is an error
+#
+# Reference: app/core/src/local.rs:2320-2354. The flag bits and the pts mask
+# are the same as on the video socket.
+
+from vp_bytes import vp_put_u32be, vp_u32be_at, vp_append_range
+
+VP_AUDIO_CODEC_RAW: int = 0x00726177
+VP_AUDIO_MAX_PACKET: int = 1048576
+VP_AUDIO_SAMPLE_RATE: int = 48000
+VP_AUDIO_CHANNELS: int = 2
+VP_AUDIO_BYTES_PER_FRAME: int = 4
+# Playback backlog the app tolerates before it drops the oldest PCM
+# (app/native/src/audio.rs:62-65): 400 ms.
+VP_AUDIO_BACKLOG_MS: int = 400
+
+VP_AST_CODEC: int = 0
+VP_AST_HEADER: int = 1
+VP_AST_PAYLOAD: int = 2
+VP_AST_DISABLED: int = 3
+VP_AST_FAILED: int = 4
+
+class VpAudioDemux:
+    """Incremental reader of the audio socket.
+
+    `feed` returns the number of PCM packets added. Packet `i` has
+    `pkt_pts[i]` (microseconds) and its bytes at
+    `pkt_bytes[pkt_off[i] .. pkt_off[i] + pkt_len[i])`. Check `state` after
+    feeding: VP_AST_DISABLED means the phone declared "no audio" (stop
+    reading, keep the video); VP_AST_FAILED means `error` says why."""
+    state: int
+    acc: list[int]
+    need: int
+    hdr_hi: int
+    hdr_lo: int
+    configs: int
+    error: str
+    pkt_pts: list[int]
+    pkt_off: list[int]
+    pkt_len: list[int]
+    pkt_bytes: list[int]
+
+    def __init__(self) -> None:
+        self.state = 0
+        self.acc = []
+        self.need = 4
+        self.hdr_hi = 0
+        self.hdr_lo = 0
+        self.configs = 0
+        self.error = ""
+        self.pkt_pts = []
+        self.pkt_off = []
+        self.pkt_len = []
+        self.pkt_bytes = []
+
+    def count(self) -> int:
+        """Number of PCM packets waiting."""
+        return len(self.pkt_pts)
+
+    def clear_packets(self) -> None:
+        """Forget the packets read so far."""
+        e0: list[int] = []
+        self.pkt_pts = e0
+        e1: list[int] = []
+        self.pkt_off = e1
+        e2: list[int] = []
+        self.pkt_len = e2
+        e3: list[int] = []
+        self.pkt_bytes = e3
+
+    def expect_header(self) -> None:
+        """Internal: start reading the next 12-byte header."""
+        e: list[int] = []
+        self.acc = e
+        self.need = 12
+        self.state = VP_AST_HEADER
+
+    def on_payload(self) -> None:
+        """Internal: a payload is complete."""
+        size = len(self.acc)
+        if (self.hdr_hi & 0x40000000) != 0:
+            self.configs = self.configs + 1
+        else:
+            pts = ((self.hdr_hi & 0x1fffffff) << 32) | self.hdr_lo
+            self.pkt_pts.append(pts)
+            self.pkt_off.append(len(self.pkt_bytes))
+            self.pkt_len.append(size)
+            vp_append_range(self.pkt_bytes, self.acc, 0, size)
+        self.expect_header()
+
+    def feed(self, chunk: list[int], start: int, end: int) -> int:
+        """Consume chunk[start..end). Returns the number of packets added."""
+        before = len(self.pkt_pts)
+        i = start
+        while i < end:
+            if self.state == VP_AST_DISABLED or self.state == VP_AST_FAILED:
+                break
+            self.acc.append(chunk[i])
+            i = i + 1
+            if len(self.acc) < self.need:
+                continue
+            if self.state == VP_AST_CODEC:
+                codec = vp_u32be_at(self.acc, 0)
+                if codec == VP_AUDIO_CODEC_RAW:
+                    self.expect_header()
+                elif codec == 0:
+                    self.state = VP_AST_DISABLED
+                elif codec == 1:
+                    self.state = VP_AST_FAILED
+                    self.error = "audio configuration error on the phone"
+                else:
+                    self.state = VP_AST_FAILED
+                    self.error = "unexpected audio codec id " + str(codec)
+            elif self.state == VP_AST_HEADER:
+                self.hdr_hi = vp_u32be_at(self.acc, 0)
+                self.hdr_lo = vp_u32be_at(self.acc, 4)
+                size = vp_u32be_at(self.acc, 8)
+                if size > VP_AUDIO_MAX_PACKET:
+                    self.state = VP_AST_FAILED
+                    self.error = "audio packet too large: " + str(size)
+                else:
+                    e: list[int] = []
+                    self.acc = e
+                    self.need = size
+                    self.state = VP_AST_PAYLOAD
+                    if size == 0:
+                        self.on_payload()
+            else:
+                self.on_payload()
+        return len(self.pkt_pts) - before
+
+def vp_aud_put_codec(out: list[int], codec: int) -> None:
+    """Append the 4-byte audio codec id."""
+    vp_put_u32be(out, codec)
+
+def vp_aud_put_packet(out: list[int], pts_us: int, config: bool, data: list[int], start: int, end: int) -> None:
+    """Append one audio packet (the phone's side of the framing)."""
+    hi = (pts_us >> 32) & 0x1fffffff
+    lo = pts_us & 0xffffffff
+    if config:
+        hi = 0x40000000
+        lo = 0
+    vp_put_u32be(out, hi)
+    vp_put_u32be(out, lo)
+    vp_put_u32be(out, end - start)
+    vp_append_range(out, data, start, end)
+
+def vp_audio_backlog_limit() -> int:
+    """Bytes of PCM that may wait for playback: 400 ms = 76 800 bytes."""
+    return VP_AUDIO_SAMPLE_RATE * VP_AUDIO_BYTES_PER_FRAME // 1000 * VP_AUDIO_BACKLOG_MS
+
+def vp_audio_backlog_drop(queued_bytes: int) -> int:
+    """Bytes of the oldest PCM to drop after appending a packet, so that at
+    most 400 ms stay queued (app/native/src/audio.rs:98-103). 0 when the
+    backlog is within the limit."""
+    limit = vp_audio_backlog_limit()
+    if queued_bytes <= limit:
+        return 0
+    return queued_bytes - limit

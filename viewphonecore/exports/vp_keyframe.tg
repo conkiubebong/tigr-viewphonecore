@@ -1,0 +1,5 @@
+# Compatibility entry for vp_keyframe.
+from vp_bytes import vp_put_u8, vp_put_u32be, vp_put_i64be, vp_u32be_at, vp_i64be_at
+from viewphonecore.media.vp_keyframe import VP_IDR_MIN_INTERVAL_MS, VP_SYNC_FRAME_TIMEOUT_MS, VP_IDR_BATCH, VP_IDR_BATCH_EVERY_MS, VP_KF_NONE, VP_KF_RESET_VIDEO, VP_KF_REQUEST_SYNC_FRAME, VpMinGap
+from viewphonecore.media.vp_keyframe import VpSyncRequester, VpIdrBatcher, VP_AU_HEADER_LEN, VP_AU_VERSION, VP_AU_FLAG_KEY, VP_AU_FLAG_AUDIO, vp_au_header_put, vp_au_header_ok
+from viewphonecore.media.vp_keyframe import vp_au_header_flags, vp_au_header_generation, vp_au_header_pts
