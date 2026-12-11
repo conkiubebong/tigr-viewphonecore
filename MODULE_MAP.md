@@ -4,6 +4,18 @@ Generated from the current .tg source tree for **tigr-viewphonecore**.
 
 - Distribution/import identifiers: `vp_audio, vp_bands, vp_bytes, vp_control, vp_devmsg, vp_fit, vp_geom, vp_gop, vp_h264, vp_keyframe, vp_lane, vp_launch, vp_ring, vp_testkit, vp_tiers, vp_video, vp_watchdog`
 
+## Capabilities
+
+Install with `daomai install tigr-viewphonecore`. Imports: [`viewphonecore` and `vp_*` compatibility entries](#package-entry-points). Depends on `tigr-bytesutil`. See the [consumer example](README.md#import).
+
+| Task | Public API | Source owner |
+| --- | --- | --- |
+| Encode phone control messages, read device replies and build server launch arguments | `vp_ctl_press`, `vp_ctl_touch`, `VpDeviceMsgParser`, `vp_launch_args` | `viewphonecore/protocol/vp_control.tg`, `viewphonecore/protocol/vp_devmsg.tg`, `viewphonecore/protocol/vp_launch.tg` |
+| Demultiplex video and PCM audio packets across input chunks | `VpVideoDemux`, `VpAudioDemux` | `viewphonecore/media/vp_video.tg`, `viewphonecore/media/vp_audio.tg` |
+| Fit stream dimensions and bitrate, queue input and detect stalled streams | `vp_fit_bitrate`, `VpInputLane`, `VpWatchdog`, `VpSupervisor` | `viewphonecore/geometry/vp_fit.tg`, `viewphonecore/stream/vp_lane.tg`, `viewphonecore/stream/vp_watchdog.tg` |
+
+The native consumer target is Windows x64. Callers own device connections, ADB command execution, video decoding, audio playback and the application UI.
+
 ## Source ownership
 
 - `viewphonecore/media/vp_audio.tg`
