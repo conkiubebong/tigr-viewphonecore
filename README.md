@@ -37,7 +37,7 @@ The example prints `28`. It serializes key-down and key-up messages for keycode 
 
 ## Source layout
 
-The main package is `viewphonecore`. Use `from viewphonecore import vp_ctl_press` for the package entry point. The function groups live in `viewphonecore/protocol/`, `viewphonecore/media/`, `viewphonecore/stream/`, `viewphonecore/geometry/`, `viewphonecore/testing/`. The ZIP also exposes the existing import names through the compatibility entries in `viewphonecore/exports/`. When building directly from a checkout, include the repo root and that exports directory in the search paths.
+The main package is `viewphonecore`. Use `from viewphonecore import vp_ctl_press` for the package entry point. The function groups live in `viewphonecore/protocol/`, `viewphonecore/media/`, `viewphonecore/stream/`, `viewphonecore/geometry/`, `viewphonecore/testing/`. The ZIP also exposes the existing import names through the compatibility entries at the repository root. When building directly from a checkout, include the repo root in the search paths.
 
 ## API reference
 

@@ -37,23 +37,23 @@ The native consumer target is Windows x64. Callers own device connections, ADB c
 - `viewphonecore/stream/vp_watchdog.tg`
 
 - `viewphonecore/__init__.tg`
-- `viewphonecore/exports/vp_bytes.tg`
-- `viewphonecore/exports/vp_control.tg`
-- `viewphonecore/exports/vp_devmsg.tg`
-- `viewphonecore/exports/vp_launch.tg`
-- `viewphonecore/exports/vp_audio.tg`
-- `viewphonecore/exports/vp_bands.tg`
-- `viewphonecore/exports/vp_gop.tg`
-- `viewphonecore/exports/vp_h264.tg`
-- `viewphonecore/exports/vp_keyframe.tg`
-- `viewphonecore/exports/vp_video.tg`
-- `viewphonecore/exports/vp_lane.tg`
-- `viewphonecore/exports/vp_ring.tg`
-- `viewphonecore/exports/vp_tiers.tg`
-- `viewphonecore/exports/vp_watchdog.tg`
-- `viewphonecore/exports/vp_fit.tg`
-- `viewphonecore/exports/vp_geom.tg`
-- `viewphonecore/exports/vp_testkit.tg`
+- `vp_bytes.tg`
+- `vp_control.tg`
+- `vp_devmsg.tg`
+- `vp_launch.tg`
+- `vp_audio.tg`
+- `vp_bands.tg`
+- `vp_gop.tg`
+- `vp_h264.tg`
+- `vp_keyframe.tg`
+- `vp_video.tg`
+- `vp_lane.tg`
+- `vp_ring.tg`
+- `vp_tiers.tg`
+- `vp_watchdog.tg`
+- `vp_fit.tg`
+- `vp_geom.tg`
+- `vp_testkit.tg`
 
 ## Public API
 
@@ -347,23 +347,23 @@ The native consumer target is Windows x64. Callers own device connections, ADB c
 ## Package entry points
 
 - `viewphonecore` → `viewphonecore/__init__.tg`
-- `vp_bytes` → `viewphonecore/exports/vp_bytes.tg`
-- `vp_control` → `viewphonecore/exports/vp_control.tg`
-- `vp_devmsg` → `viewphonecore/exports/vp_devmsg.tg`
-- `vp_launch` → `viewphonecore/exports/vp_launch.tg`
-- `vp_audio` → `viewphonecore/exports/vp_audio.tg`
-- `vp_bands` → `viewphonecore/exports/vp_bands.tg`
-- `vp_gop` → `viewphonecore/exports/vp_gop.tg`
-- `vp_h264` → `viewphonecore/exports/vp_h264.tg`
-- `vp_keyframe` → `viewphonecore/exports/vp_keyframe.tg`
-- `vp_video` → `viewphonecore/exports/vp_video.tg`
-- `vp_lane` → `viewphonecore/exports/vp_lane.tg`
-- `vp_ring` → `viewphonecore/exports/vp_ring.tg`
-- `vp_tiers` → `viewphonecore/exports/vp_tiers.tg`
-- `vp_watchdog` → `viewphonecore/exports/vp_watchdog.tg`
-- `vp_fit` → `viewphonecore/exports/vp_fit.tg`
-- `vp_geom` → `viewphonecore/exports/vp_geom.tg`
-- `vp_testkit` → `viewphonecore/exports/vp_testkit.tg`
+- `vp_bytes` → `vp_bytes.tg`
+- `vp_control` → `vp_control.tg`
+- `vp_devmsg` → `vp_devmsg.tg`
+- `vp_launch` → `vp_launch.tg`
+- `vp_audio` → `vp_audio.tg`
+- `vp_bands` → `vp_bands.tg`
+- `vp_gop` → `vp_gop.tg`
+- `vp_h264` → `vp_h264.tg`
+- `vp_keyframe` → `vp_keyframe.tg`
+- `vp_video` → `vp_video.tg`
+- `vp_lane` → `vp_lane.tg`
+- `vp_ring` → `vp_ring.tg`
+- `vp_tiers` → `vp_tiers.tg`
+- `vp_watchdog` → `vp_watchdog.tg`
+- `vp_fit` → `vp_fit.tg`
+- `vp_geom` → `vp_geom.tg`
+- `vp_testkit` → `vp_testkit.tg`
 
 ## Dependencies
 
@@ -380,35 +380,35 @@ The native consumer target is Windows x64. Callers own device connections, ADB c
 - `viewphonecore/testing/vp_testkit.tg` → `hexcodec`
 - `viewphonecore/media/vp_video.tg` → `vp_bytes`
 - `viewphonecore/stream/vp_watchdog.tg` → `vp_keyframe`
-- `viewphonecore/exports/vp_bytes.tg` → `viewphonecore.protocol.vp_bytes`
-- `viewphonecore/exports/vp_control.tg` → `vp_bytes`
-- `viewphonecore/exports/vp_control.tg` → `viewphonecore.protocol.vp_control`
-- `viewphonecore/exports/vp_devmsg.tg` → `vp_bytes`
-- `viewphonecore/exports/vp_devmsg.tg` → `viewphonecore.protocol.vp_devmsg`
-- `viewphonecore/exports/vp_launch.tg` → `vp_bytes`
-- `viewphonecore/exports/vp_launch.tg` → `viewphonecore.protocol.vp_launch`
-- `viewphonecore/exports/vp_audio.tg` → `vp_bytes`
-- `viewphonecore/exports/vp_audio.tg` → `viewphonecore.media.vp_audio`
-- `viewphonecore/exports/vp_bands.tg` → `viewphonecore.media.vp_bands`
-- `viewphonecore/exports/vp_gop.tg` → `vp_bytes`
-- `viewphonecore/exports/vp_gop.tg` → `viewphonecore.media.vp_gop`
-- `viewphonecore/exports/vp_h264.tg` → `viewphonecore.media.vp_h264`
-- `viewphonecore/exports/vp_keyframe.tg` → `vp_bytes`
-- `viewphonecore/exports/vp_keyframe.tg` → `viewphonecore.media.vp_keyframe`
-- `viewphonecore/exports/vp_video.tg` → `vp_bytes`
-- `viewphonecore/exports/vp_video.tg` → `viewphonecore.media.vp_video`
-- `viewphonecore/exports/vp_lane.tg` → `vp_bytes`
-- `viewphonecore/exports/vp_lane.tg` → `vp_control`
-- `viewphonecore/exports/vp_lane.tg` → `viewphonecore.stream.vp_lane`
-- `viewphonecore/exports/vp_ring.tg` → `vp_bytes`
-- `viewphonecore/exports/vp_ring.tg` → `viewphonecore.stream.vp_ring`
-- `viewphonecore/exports/vp_tiers.tg` → `viewphonecore.stream.vp_tiers`
-- `viewphonecore/exports/vp_watchdog.tg` → `vp_keyframe`
-- `viewphonecore/exports/vp_watchdog.tg` → `viewphonecore.stream.vp_watchdog`
-- `viewphonecore/exports/vp_fit.tg` → `viewphonecore.geometry.vp_fit`
-- `viewphonecore/exports/vp_geom.tg` → `vp_control`
-- `viewphonecore/exports/vp_geom.tg` → `viewphonecore.geometry.vp_geom`
-- `viewphonecore/exports/vp_testkit.tg` → `hexcodec`
-- `viewphonecore/exports/vp_testkit.tg` → `viewphonecore.testing.vp_testkit`
+- `vp_bytes.tg` → `viewphonecore.protocol.vp_bytes`
+- `vp_control.tg` → `vp_bytes`
+- `vp_control.tg` → `viewphonecore.protocol.vp_control`
+- `vp_devmsg.tg` → `vp_bytes`
+- `vp_devmsg.tg` → `viewphonecore.protocol.vp_devmsg`
+- `vp_launch.tg` → `vp_bytes`
+- `vp_launch.tg` → `viewphonecore.protocol.vp_launch`
+- `vp_audio.tg` → `vp_bytes`
+- `vp_audio.tg` → `viewphonecore.media.vp_audio`
+- `vp_bands.tg` → `viewphonecore.media.vp_bands`
+- `vp_gop.tg` → `vp_bytes`
+- `vp_gop.tg` → `viewphonecore.media.vp_gop`
+- `vp_h264.tg` → `viewphonecore.media.vp_h264`
+- `vp_keyframe.tg` → `vp_bytes`
+- `vp_keyframe.tg` → `viewphonecore.media.vp_keyframe`
+- `vp_video.tg` → `vp_bytes`
+- `vp_video.tg` → `viewphonecore.media.vp_video`
+- `vp_lane.tg` → `vp_bytes`
+- `vp_lane.tg` → `vp_control`
+- `vp_lane.tg` → `viewphonecore.stream.vp_lane`
+- `vp_ring.tg` → `vp_bytes`
+- `vp_ring.tg` → `viewphonecore.stream.vp_ring`
+- `vp_tiers.tg` → `viewphonecore.stream.vp_tiers`
+- `vp_watchdog.tg` → `vp_keyframe`
+- `vp_watchdog.tg` → `viewphonecore.stream.vp_watchdog`
+- `vp_fit.tg` → `viewphonecore.geometry.vp_fit`
+- `vp_geom.tg` → `vp_control`
+- `vp_geom.tg` → `viewphonecore.geometry.vp_geom`
+- `vp_testkit.tg` → `hexcodec`
+- `vp_testkit.tg` → `viewphonecore.testing.vp_testkit`
 - `viewphonecore/__init__.tg` → `viewphonecore.protocol.vp_control`
 - `viewphonecore/__init__.tg` → `viewphonecore.media.vp_video`
