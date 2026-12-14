@@ -38,7 +38,7 @@
 #     injects; this module never reads a real clock.
 #
 # Not reproduced: the "publish gate" of the app's two-process start-up race
-# (local.rs:2360-2411); see README "Left out".
+# (local.rs:2360-2411); see docs/media.md.
 
 from vp_bytes import vp_put_u32be, vp_u32be_at, vp_append_range
 
