@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_bands.tg
+# tigr_viewphonecore / vp_bands.tg
 #
 # Letterbox detection (study section 3, "letterbox detection"): how much of
 # each edge of a decoded frame is black padding. Reference:

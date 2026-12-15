@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_gop.tg
+# tigr_viewphonecore / vp_gop.tg
 #
 # The per-phone GOP cache (study section 3, "GOP cache"): the access units
 # since the last keyframe, kept so that a viewer who joins (or a tile that

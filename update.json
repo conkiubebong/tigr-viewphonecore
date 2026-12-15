@@ -1,6 +1,10 @@
 {
   "name": "tigr_viewphonecore",
   "description": "Tigr protocol codecs and stream state for DaoMaiViewPhone.",
+  "summary": "Protocol codecs and stream state for DaoMaiViewPhone: audio, H.264 video, control, device messages, geometry, keyframes; callers own ADB and decoding.",
+  "domain": "android-device",
+  "use_when": "Use it to build phone-mirroring or scrcpy-like viewers; it needs your own device connection, decoder and audio output.",
+  "keywords": ["viewphone", "scrcpy", "adb", "h264", "android mirroring", "video stream", "control protocol", "daomai"],
   "latest": "v0.2.0",
   "versions": {
     "v0.1.3": {

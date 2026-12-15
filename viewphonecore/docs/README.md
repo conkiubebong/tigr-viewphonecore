@@ -32,7 +32,7 @@ main()
 ## Install
 
 ```sh
-daomai install tigr-bytesutil-0.1.5
+daomai install tigr_bytesutil-0.2.0
 daomai install tigr_viewphonecore
 ```
 

@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_control.tg
+# tigr_viewphonecore / vp_control.tg
 #
 # Control socket, PC -> phone (study section 2.5). All integers big-endian.
 # The first byte of every message is its type.

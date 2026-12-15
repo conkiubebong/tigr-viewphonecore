@@ -1,9 +1,9 @@
-# tigr-viewphone-core / vp_bytes.tg
+# tigr_viewphonecore / vp_bytes.tg
 #
 # Byte-buffer helpers for the phone-view wire protocols (ONO-0399).
 #
 # Representation: a byte buffer is a `list[int]` whose elements are 0..255
-# (the same convention as tigr-bytesutil's hexcodec.tg; tests convert to and
+# (the same convention as tigr_bytesutil's hexcodec.tg; tests convert to and
 # from lowercase hex text with `hex_to_bytes` / `bytes_to_hex` from there).
 # Nothing here slices a list: every reader takes an explicit index and every
 # writer appends, so the code stays inside the subset the native backend

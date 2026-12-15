@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_geom.tg
+# tigr_viewphonecore / vp_geom.tg
 #
 # Coordinate mapping between the picture on screen and the phone (study
 # section 3, "rotation / crop coordinate mapping"). Reference:

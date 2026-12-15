@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_h264.tg
+# tigr_viewphonecore / vp_h264.tg
 #
 # H.264 byte-stream (Annex-B) utilities: start-code scanning, NAL unit
 # classification, access-unit splitting, keyframe detection, and parsing of

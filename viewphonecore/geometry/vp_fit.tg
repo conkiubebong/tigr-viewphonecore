@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_fit.tg
+# tigr_viewphonecore / vp_fit.tg
 #
 # "Fit" mode (study section 3, "fit ladder and bitrate formula"): the phone
 # encodes thumbnails at the size the tiles really have on screen. Reference:

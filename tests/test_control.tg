@@ -1,5 +1,5 @@
 # Tests for vp_control.tg and vp_bytes.tg (study section 2.5).
-# Run: tigr run test_control.tg   (TIGR_PATH: this directory; tigr-bytesutil)
+# Run: tigr run test_control.tg   (TIGR_PATH: this directory; tigr_bytesutil)
 #
 # Byte vectors are written out by hand from the layouts; each one is then
 # read back with the reader that follows the phone-side parser

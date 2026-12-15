@@ -1,9 +1,9 @@
-# tigr-viewphone-core / vp_launch.tg
+# tigr_viewphonecore / vp_launch.tg
 #
 # Launch of the phone-side server (study section 2.2): the argument string,
 # the shell command, the socket name, the adb service names and the connect
 # retry rule. Text in, text out: nothing here talks to adb. Frame the service
-# strings with tigr-adb's `hostproto.host_request_frame`.
+# strings with tigr_adb's `hostproto.host_request_frame`.
 #
 # Reference: app/core/src/local.rs:1802-1821 (connect retry), 1828-1975 (one
 # run), app/core/src/adb.rs:617-647, 742-745, 1126-1128.

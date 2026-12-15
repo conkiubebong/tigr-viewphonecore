@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_audio.tg
+# tigr_viewphonecore / vp_audio.tg
 #
 # Audio socket, phone -> PC (study section 2.4), all big-endian:
 #

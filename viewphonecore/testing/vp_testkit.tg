@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_testkit.tg
+# tigr_viewphonecore / vp_testkit.tg
 #
 # Minimal check counter shared by the test_*.tg scripts. A test creates one
 # VpT, calls the eq_* methods and ends with `finish`, which prints

@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_watchdog.tg
+# tigr_viewphonecore / vp_watchdog.tg
 #
 # Watchdog and restart policies of one video stream, as state machines driven
 # by an injected clock (study section 3, "watchdog / reconnect").

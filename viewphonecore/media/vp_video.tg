@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_video.tg
+# tigr_viewphonecore / vp_video.tg
 #
 # Video socket, phone -> PC (study section 2.3): an incremental demultiplexer
 # that is fed arbitrary byte chunks and produces events, plus writers for the

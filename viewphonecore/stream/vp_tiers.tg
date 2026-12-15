@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_tiers.tg
+# tigr_viewphonecore / vp_tiers.tg
 #
 # Encoder tiers (study section 3, "tier merge and clamps"; section 1.4 for
 # the two-encoder large view). A tier is three numbers for the phone's

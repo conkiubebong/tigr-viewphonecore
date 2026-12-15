@@ -1,4 +1,4 @@
-# tigr-viewphone-core / vp_keyframe.tg
+# tigr_viewphonecore / vp_keyframe.tg
 #
 # Keyframe-request policies. All of them take the time as `now_ms` from the
 # caller; none reads a clock.
