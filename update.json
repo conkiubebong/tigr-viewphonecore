@@ -1,7 +1,7 @@
 {
   "name": "tigr_viewphonecore",
   "description": "Tigr protocol codecs and stream state for DaoMaiViewPhone.",
-  "latest": "v0.1.3",
+  "latest": "v0.2.0",
   "versions": {
     "v0.1.3": {
       "dependencies": {
@@ -10,6 +10,14 @@
       "url": "https://github.com/conkiubebong/tigr-viewphonecore/releases/download/v0.1.3/tigr-viewphonecore-v0.1.3.zip",
       "sha256": "d262e1292f97b41e5687b4c76e9adf7fbc3ef44a380843bf1b86e17d40ee49ca",
       "date": "2026-12-11"
+    },
+    "v0.2.0": {
+      "url": "https://github.com/conkiubebong/tigr_viewphonecore/releases/download/v0.2.0/tigr_viewphonecore-v0.2.0.zip",
+      "sha256": "09710d04d4e5d3bc98b22d2571b3068715de2bec7d9ddbccdd1fd80dbd1b40b6",
+      "date": "2026-12-15",
+      "dependencies": {
+        "tigr_bytesutil": "v0.2.0"
+      }
     }
   },
   "imports": [
