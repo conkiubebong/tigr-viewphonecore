@@ -13,4 +13,4 @@
 | `VpDeviceMsgParser.failed()` is `True` | Unknown message type or a clipboard over 8 MiB. The stream cannot be resynchronized. |
 | `VpSps.ok`, `VpPps.ok` or `VpSliceHeader.ok` is `False` | The unit is damaged, of another type, or uses a feature the reader does not follow. |
 | A viewer shows nothing after joining | `VpConsumer` waits for a keyframe. Replay the GOP cache or request one. |
-| Imports are not found when building from a checkout | Add the repository root and `tigr-bytesutil` with `--path`. |
+| Imports are not found when building from a checkout | Add the repository root and `tigr_bytesutil` with `--path`. |

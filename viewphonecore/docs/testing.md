@@ -18,10 +18,10 @@ main()
 
 ## Run the module test
 
-The test is `tests/test_control.tg` in the repository; it is not part of the release ZIP. It covers `vp_control` and `vp_bytes`; the other modules have no test in this repository. From a checkout, with `tigr-bytesutil` cloned next to it:
+The test is `tests/test_control.tg` in the repository; it is not part of the release ZIP. It covers `vp_control` and `vp_bytes`; the other modules have no test in this repository. From a checkout, with `tigr_bytesutil` cloned next to it:
 
 ```sh
-daomai run --path . --path ../tigr-bytesutil tests/test_control.tg
+daomai run --path . --path ../tigr_bytesutil tests/test_control.tg
 ```
 
 It prints `test_control: passed=102 failed=0`.

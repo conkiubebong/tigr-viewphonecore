@@ -1,4 +1,4 @@
-# tigr-viewphonecore documentation
+# tigr_viewphonecore documentation
 
 Protocol codecs and stream state for DaoMaiViewPhone. The modules work on caller-provided bytes, coordinates, times and state. Callers own device connections, ADB command execution, video decoding, audio playback and the application UI. None of the modules reads a clock or opens a socket.
 
@@ -33,10 +33,10 @@ main()
 
 ```sh
 daomai install tigr-bytesutil-0.1.5
-daomai install tigr-viewphonecore
+daomai install tigr_viewphonecore
 ```
 
-`tigr-bytesutil` is the only dependency. `vp_testkit` imports `hexcodec` from it.
+`tigr_bytesutil` is the only dependency. `vp_testkit` imports `hexcodec` from it.
 
 ## Platforms
 

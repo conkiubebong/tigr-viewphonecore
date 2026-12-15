@@ -1,6 +1,6 @@
 # Module map
 
-Generated from the current .tg source tree for **tigr-viewphonecore**.
+Generated from the current .tg source tree for **tigr_viewphonecore**.
 
 - Distribution/import identifiers: `viewphonecore, vp_audio, vp_bands, vp_bytes, vp_control, vp_devmsg, vp_fit, vp_geom, vp_gop, vp_h264, vp_keyframe, vp_lane, vp_launch, vp_ring, vp_testkit, vp_tiers, vp_video, vp_watchdog`
 

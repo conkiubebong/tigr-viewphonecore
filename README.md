@@ -1,4 +1,4 @@
-# tigr-viewphonecore
+# tigr_viewphonecore
 
 Tigr protocol codecs and stream state for DaoMaiViewPhone. The modules work on caller-provided bytes, coordinates and state; callers own device connections, ADB, video decoding, audio playback and the UI. The native consumer target is Windows x64.
 
@@ -6,7 +6,7 @@ Tigr protocol codecs and stream state for DaoMaiViewPhone. The modules work on c
 
 ```sh
 daomai install tigr-bytesutil-0.1.5
-daomai install tigr-viewphonecore
+daomai install tigr_viewphonecore
 ```
 
 ## Quick start
